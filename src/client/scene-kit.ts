@@ -157,12 +157,16 @@ export type SceneKit = {
   dispose(): void
 }
 
+/** `?aa=0` turns antialiasing off (it can only be chosen at context creation). */
+export const antialiasFromUrl = (search: string): boolean =>
+  new URLSearchParams(search).get("aa") !== "0"
+
 export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
   let renderer: THREE.WebGLRenderer
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: antialiasFromUrl(globalThis.location.search),
       powerPreference: "high-performance",
     })
   } catch (error) {

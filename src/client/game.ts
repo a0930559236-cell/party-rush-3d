@@ -21,6 +21,7 @@ import type {
 } from "../shared/types"
 import { createWorldSnapshot } from "../shared/world"
 import { AudioKit } from "./audio"
+import { benchRequested, runBench } from "./bench"
 import { createOrbit, updateOrbit } from "./camera-math"
 import { CameraRig } from "./camera-rig"
 import { CourseView } from "./course-view"
@@ -56,6 +57,8 @@ import type { QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import { Ui } from "./ui"
 
+/** The benchmark measures the full field the plan targets: you plus 7. */
+const BENCH_NPC_COUNT = 7
 const PARTY_NPC_COUNT = 2
 
 export class Game {
@@ -85,6 +88,13 @@ export class Game {
   /** The preset in effect (an explicit choice, or the automatic one). */
   private quality: QualityLevel
   private paused = false
+  /**
+   * Shader warm-up in flight. Compiling on first use stalls a frame for tens to
+   * hundreds of ms per program on Windows (ANGLE → D3D), which reads as a
+   * stutter right after the start and used to trip the auto-quality drop. While
+   * this is set a solo countdown waits and the canvas keeps its last frame.
+   */
+  private warming: Promise<void> | null = null
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -104,6 +114,8 @@ export class Game {
         onPlaySolo: (name, colorIndex, courseId) => {
           this.switchCourse(courseId)
           this.director.startSolo(name, colorIndex)
+          // NPCs, labels and the course are all in the scene now.
+          void this.warmUp()
         },
         onPlayOnline: (name, colorIndex, code) =>
           void this.director.startParty(name, colorIndex, code),
@@ -182,6 +194,7 @@ export class Game {
     this.kit.scene.add(this.courseView.group, this.effects.group)
     applyQuality(this.kit, this.quality)
     this.checkRenderer()
+    void this.warmUp()
 
     globalThis.addEventListener("resize", () => this.kit.resize())
     globalThis.addEventListener("keydown", this.onKeyDown)
@@ -209,6 +222,32 @@ export class Game {
       (dt, nowMs) => this.render(dt, nowMs),
     )
     this.loop.start()
+    if (benchRequested(globalThis.location.search)) void this.startBench()
+  }
+
+  /** `?bench=1`: time each graphics option on this GPU (see bench.ts). */
+  private async startBench(): Promise<void> {
+    this.loop.stop()
+    this.npcs.spawn(1, BENCH_NPC_COUNT)
+    this.npcs.render(0)
+    this.runner.render(0)
+    this.courseView.update(0, true, this.tiles)
+    const game = this
+    await runBench(
+      {
+        kit: this.kit,
+        get course() {
+          return game.course
+        },
+        placeCamera: (position, yaw) => {
+          this.camera.snapTo(position, yaw)
+          this.kit.sun.position.set(position.x + 28, 46, position.z - 18)
+          this.kit.sun.target.position.set(position.x, 0, position.z)
+          this.kit.sun.target.updateMatrixWorld()
+        },
+      },
+      rendererName(this.kit.renderer) ?? "（瀏覽器未提供）",
+    )
   }
 
   private get ports(): FeedbackPorts {
@@ -292,6 +331,24 @@ export class Game {
     this.quality = level
     applyQuality(this.kit, level)
     this.fpsMeter.resetStreak()
+    void this.warmUp()
+  }
+
+  /** Compile every material in the scene off the main thread where possible. */
+  private warmUp(): Promise<void> {
+    const job = this.kit.renderer
+      .compileAsync(this.kit.scene, this.kit.camera)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        if (this.warming !== job) return
+        this.warming = null
+        this.fpsMeter.resetStreak()
+      })
+    this.warming = job
+    return job
   }
 
   /** Warn when the browser draws with the CPU (hardware acceleration off). */
@@ -328,6 +385,8 @@ export class Game {
 
   private stepSimulation(dt: number): void {
     if (this.paused) return
+    // A party clock follows the server, so only a solo countdown waits.
+    if (this.warming !== null && this.director.currentMode === "solo") return
     // Advance the clock first: it owns the world time every obstacle and NPC is
     // sampled at, so the snapshot below must be taken after the step.
     const tick = this.clock.tick(dt, this.director.currentMode === "solo")
@@ -439,7 +498,7 @@ export class Game {
         cp: sim.checkpoint,
       })
     }
-    this.kit.render()
+    if (this.warming === null) this.kit.render()
   }
 
   dispose(): void {
