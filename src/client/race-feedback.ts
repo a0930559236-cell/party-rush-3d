@@ -127,7 +127,7 @@ export function applyEvents(
           if (isLocal) {
             ports.audio.play("checkpoint")
             ports.ui.setCheckpoints(event.index, ports.checkpointTotal)
-            ports.ui.announce(`Checkpoint ${event.index}`)
+            ports.ui.announce(`通過檢查點 ${event.index}`)
           }
         }
         break

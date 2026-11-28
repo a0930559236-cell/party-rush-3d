@@ -13,7 +13,9 @@
   --radius-l: 22px;
   --shadow-toy: 0 6px 0 rgba(42, 36, 64, 0.28);
   --shadow-panel: 0 12px 40px rgba(42, 36, 64, 0.22);
-  --font: "Baloo 2", "Nunito", ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font:
+    "Party Rush Latin", "Party Rush Rounded", ui-rounded, system-ui, -apple-system,
+    "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
 }
 
 * {

@@ -25,6 +25,9 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run build
+        env:
+          # Multiplayer server (docs/多人連線交接.md). Empty = solo only.
+          PARTY_SERVER_URL: ${{ vars.PARTY_SERVER_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

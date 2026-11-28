@@ -1,18 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="Wobble Rush 3D - a bright, toy-like browser 3D obstacle-course racer with online multiplayer." />
+    <meta name="description" content="Party Rush 3D：在瀏覽器上玩的 3D 派對障礙闖關遊戲。" />
     <meta name="theme-color" content="#7FA8FF" />
-    <title>Wobble Rush 3D</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" />
+    <title>Party Rush 3D</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cellipse cx='32' cy='38' rx='20' ry='24' fill='%23ff7a5c' stroke='%232a2440' stroke-width='4'/%3E%3Ccircle cx='32' cy='8' r='6' fill='%23ffd400' stroke='%232a2440' stroke-width='3'/%3E%3C/svg%3E"
+    />
     <link
       rel="stylesheet"
       href="./assets/style.css"
-      onerror="window.__wobbleBootFailed('The stylesheet (/assets/style.css) could not be downloaded.')"
+      onerror="window.__wobbleBootFailed('樣式檔（assets/style.css）下載失敗。')"
     />
     <script>
       // No silent fallbacks: if the module bundle cannot load, say so loudly.
@@ -20,21 +21,21 @@
         var root = document.getElementById("app") || document.body
         root.innerHTML =
           '<div id="boot-error" style="position:fixed;inset:0;display:grid;place-items:center;padding:32px;font:16px/1.6 system-ui,sans-serif;background:#fff2f2;color:#2a2440;text-align:center">' +
-          '<div><h1 style="margin:0 0 8px">Wobble Rush 3D failed to load</h1><p style="margin:0 0 16px">' +
+          '<div><h1 style="margin:0 0 8px">Party Rush 3D 無法啟動</h1><p style="margin:0 0 16px">' +
           reason +
-          '</p><button type="button" onclick="location.reload()" style="padding:12px 22px;font:inherit;font-weight:700;border:3px solid #2a2440;border-radius:14px;background:#ffd25e;cursor:pointer">Reload</button></div></div>'
+          '</p><button type="button" onclick="location.reload()" style="padding:12px 22px;font:inherit;font-weight:700;border:3px solid #2a2440;border-radius:14px;background:#ffd25e;cursor:pointer">重新載入</button></div></div>'
       }
     </script>
   </head>
   <body>
     <div id="app"></div>
     <noscript>
-      <p style="font: 16px system-ui; padding: 24px">Wobble Rush 3D needs JavaScript enabled to run.</p>
+      <p style="font: 16px system-ui; padding: 24px">Party Rush 3D 需要開啟 JavaScript 才能執行。</p>
     </noscript>
     <script
       type="module"
       src="./assets/main.js"
-      onerror="window.__wobbleBootFailed('The game bundle (/assets/main.js) could not be downloaded.')"
+      onerror="window.__wobbleBootFailed('遊戲程式（assets/main.js）下載失敗。')"
     ></script>
   </body>
 </html>

@@ -1,0 +1,224 @@
+/* Screens added for Party Rush 3D: course select, settings, pause, notices. */
+
+[hidden] {
+  display: none !important;
+}
+
+.screen--courses,
+.screen--settings,
+.screen--pause {
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    rgba(127, 168, 255, 0.55),
+    rgba(42, 36, 64, 0.55)
+  );
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+
+.panel--wide {
+  width: min(860px, 100%);
+}
+
+.panel--narrow {
+  width: min(360px, 100%);
+}
+
+.panel {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.actions--end {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.actions--end .btn {
+  flex: 0 0 auto;
+}
+
+.actions--stack {
+  flex-direction: column;
+}
+
+.menu-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.btn--small {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 16px;
+  font-size: 15px;
+}
+
+.notice {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 3px solid var(--coral);
+  border-radius: var(--radius-m);
+  background: #fff0ec;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.notice strong {
+  color: var(--coral);
+  font-size: 16px;
+}
+
+.notice code {
+  font-family: ui-monospace, Consolas, monospace;
+  background: rgba(42, 36, 64, 0.08);
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+/* ---- course select ---------------------------------------------------- */
+
+.course-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.course-card {
+  display: grid;
+  gap: 6px;
+  padding: 0 0 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: #ffffff;
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-toy);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 120ms ease;
+}
+
+.course-card:hover,
+.course-card:focus-visible {
+  transform: translateY(-3px);
+  outline: none;
+}
+
+.course-card:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 rgba(42, 36, 64, 0.28);
+}
+
+.course-card__preview {
+  display: grid;
+  place-items: center;
+  height: 110px;
+  background: linear-gradient(180deg, var(--card-a), var(--card-b));
+  border-bottom: 3px solid var(--ink);
+}
+
+.course-card__index {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.course-card__name {
+  padding: 0 16px;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.course-card__blurb {
+  padding: 0 16px;
+  font-size: 14px;
+  opacity: 0.75;
+}
+
+/* ---- settings --------------------------------------------------------- */
+
+.setting {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.segmented {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.segmented__item {
+  flex: 1 1 0;
+  padding: 10px 0;
+  font: inherit;
+  font-weight: 700;
+  background: #ffffff;
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-m);
+  cursor: pointer;
+}
+
+.segmented__item[aria-pressed="true"] {
+  background: var(--sun);
+  box-shadow: inset 0 -4px 0 rgba(42, 36, 64, 0.2);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.toggle input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--ink);
+}
+
+/* ---- overlays --------------------------------------------------------- */
+
+.fps {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 4px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  background: rgba(42, 36, 64, 0.75);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  max-width: calc(100% - 32px);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: var(--shadow-toy);
+  pointer-events: none;
+}

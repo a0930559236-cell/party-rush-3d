@@ -7,7 +7,7 @@ import { Game } from "./game"
 
 class AssetLoadError extends Error {
   constructor(asset: string) {
-    super(`${asset} did not load, so the game cannot start.`)
+    super(`${asset}沒有載入成功，遊戲無法啟動。`)
     this.name = "AssetLoadError"
   }
 }
@@ -19,7 +19,7 @@ class AssetLoadError extends Error {
  */
 function assertStylesheetLoaded(): void {
   const ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim()
-  if (ink === "") throw new AssetLoadError("The stylesheet (/assets/style.css)")
+  if (ink === "") throw new AssetLoadError("樣式檔（assets/style.css）")
 }
 
 const FALLBACK_STYLE =
@@ -28,10 +28,10 @@ const FALLBACK_STYLE =
 function paintFatal(message: string): void {
   const root = document.getElementById("app")
   if (root === null) {
-    document.body.innerHTML = `<div id="boot-error" style="${FALLBACK_STYLE}"><div><h1>Wobble Rush 3D failed to load</h1><p>${message}</p></div></div>`
+    document.body.innerHTML = `<div id="boot-error" style="${FALLBACK_STYLE}"><div><h1>Party Rush 3D 無法啟動</h1><p>${message}</p></div></div>`
     return
   }
-  root.innerHTML = `<div id="boot-error" style="${FALLBACK_STYLE}"><div><h1>Wobble Rush 3D failed to load</h1><p>${message}</p><button type="button" onclick="location.reload()" style="margin-top:16px;padding:12px 22px;font:inherit;font-weight:700;border:3px solid #2a2440;border-radius:14px;background:#ffd25e;cursor:pointer">Reload</button></div></div>`
+  root.innerHTML = `<div id="boot-error" style="${FALLBACK_STYLE}"><div><h1>Party Rush 3D 無法啟動</h1><p>${message}</p><button type="button" onclick="location.reload()" style="margin-top:16px;padding:12px 22px;font:inherit;font-weight:700;border:3px solid #2a2440;border-radius:14px;background:#ffd25e;cursor:pointer">重新載入</button></div></div>`
 }
 
 function boot(): void {
@@ -47,18 +47,18 @@ try {
   boot()
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
-  console.error("[wobble-rush] boot failed", error)
+  console.error("[party-rush] boot failed", error)
   paintFatal(message)
 }
 
 // Nothing fails quietly: a runtime error after boot paints the same fatal screen
 // rather than leaving a frozen canvas that looks like the game is still running.
 window.addEventListener("error", (event: ErrorEvent) => {
-  console.error("[wobble-rush] runtime error", event.error)
-  paintFatal(event.message === "" ? "An unexpected runtime error stopped the game." : event.message)
+  console.error("[party-rush] runtime error", event.error)
+  paintFatal(event.message === "" ? "發生未預期的錯誤，遊戲已停止。" : event.message)
 })
 window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
-  console.error("[wobble-rush] unhandled rejection", event.reason)
+  console.error("[party-rush] unhandled rejection", event.reason)
   const reason: unknown = event.reason
-  paintFatal(reason instanceof Error ? reason.message : "An unexpected failure stopped the game.")
+  paintFatal(reason instanceof Error ? reason.message : "發生未預期的錯誤，遊戲已停止。")
 })

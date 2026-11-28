@@ -8,7 +8,8 @@
  * and rendering.
  */
 
-import { RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
+import { COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
+import { themeFor } from "../shared/course-themes"
 import type { PlayerId } from "../shared/types"
 import { createWorldSnapshot } from "../shared/world"
 import { AudioKit } from "./audio"
@@ -18,6 +19,7 @@ import { CourseView } from "./course-view"
 import { runCrowdPass } from "./crowd-pass"
 import { installDebugApi } from "./debug-api"
 import { Effects } from "./effects"
+import { FpsMeter } from "./fps-meter"
 import { FrameLoop } from "./frame-loop"
 import { InputSource } from "./input"
 import { LocalRunner } from "./local-runner"
@@ -25,6 +27,14 @@ import { NpcPack } from "./npc-pack"
 import { PartyLink } from "./party-link"
 import type { PartyPorts } from "./party-wiring"
 import { partyEvents } from "./party-wiring"
+import {
+  applyQuality,
+  defaultQuality,
+  isSoftwareRendererName,
+  lowerQuality,
+  QUALITY_PRESETS,
+  rendererName,
+} from "./quality"
 import { RaceClock } from "./race-clock"
 import { RaceDirector } from "./race-director"
 import type { FeedbackPorts } from "./race-feedback"
@@ -33,6 +43,9 @@ import { localFinisherId, placementLabel, rankFinishers, recordBest } from "./ra
 import { RemoteRunners } from "./remote-runners"
 import type { SceneKit } from "./scene-kit"
 import { createSceneKit } from "./scene-kit"
+import { multiplayerEnabled } from "./server-config"
+import type { QualityLevel, Settings } from "./storage"
+import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import { Ui } from "./ui"
 
 const PARTY_NPC_COUNT = 2
@@ -54,6 +67,13 @@ export class Game {
   private readonly director: RaceDirector
   private readonly loop: FrameLoop
   private readonly reducedMotion: boolean
+  private readonly fpsMeter = new FpsMeter()
+  private readonly fpsFromUrl: boolean
+  private readonly coarsePointer: boolean
+  private settings: Settings
+  /** The preset in effect (an explicit choice, or the automatic one). */
+  private quality: QualityLevel
+  private paused = false
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -61,20 +81,62 @@ export class Game {
 
   constructor(root: HTMLElement) {
     this.reducedMotion = globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches
-    this.ui = new Ui(root, {
-      onPlaySolo: (name, colorIndex) => this.director.startSolo(name, colorIndex),
-      onPlayOnline: (name, colorIndex, code) =>
-        void this.director.startParty(name, colorIndex, code),
-      onReady: (ready) => this.party.send({ type: "ready", ready }),
-      onLeaveLobby: () => {
-        this.party.leave()
-        this.remotes.clear()
-        this.director.backToMenu()
+    this.coarsePointer = globalThis.matchMedia("(pointer: coarse)").matches
+    this.fpsFromUrl = new URLSearchParams(globalThis.location.search).get("fps") === "1"
+    this.settings = loadSettings()
+    this.quality = this.settings.quality ?? defaultQuality(this.coarsePointer)
+    this.ui = new Ui(
+      root,
+      {
+        // P1: only one course exists, so the chosen id is not needed yet (P3 switches courses).
+        onPlaySolo: (name, colorIndex, _courseId) => this.director.startSolo(name, colorIndex),
+        onPlayOnline: (name, colorIndex, code) =>
+          void this.director.startParty(name, colorIndex, code),
+        onReady: (ready) => this.party.send({ type: "ready", ready }),
+        onLeaveLobby: () => {
+          this.party.leave()
+          this.remotes.clear()
+          this.director.backToMenu()
+        },
+        onRestart: () => {
+          this.paused = false
+          this.director.restart()
+        },
+        onBackToMenu: () => {
+          this.paused = false
+          this.director.backToMenu()
+        },
+        onToggleSound: (muted) => {
+          this.audio.setMuted(muted)
+          this.updateSettings({ muted })
+        },
+        onProfileChange: (profile) => saveProfile(profile),
+        onQualityChange: (level) => {
+          this.updateSettings({ quality: level })
+          this.setQuality(level ?? defaultQuality(this.coarsePointer))
+        },
+        onShowFpsChange: (show) => {
+          this.updateSettings({ showFps: show })
+          if (!show && !this.fpsFromUrl) this.ui.setFps(null)
+        },
+        onResume: () => this.resume(),
       },
-      onRestart: () => this.director.restart(),
-      onBackToMenu: () => this.director.backToMenu(),
-      onToggleSound: (muted) => this.audio.setMuted(muted),
-    })
+      {
+        online: multiplayerEnabled(),
+        profile: loadProfile(),
+        settings: this.settings,
+        courses: COURSES.map((course) => {
+          const theme = themeFor(course.id)
+          return {
+            id: course.id,
+            name: course.name,
+            blurb: theme?.blurb ?? "",
+            colors: theme?.cardColors ?? ["#7FA8FF", "#FFE0C0"],
+          }
+        }),
+      },
+    )
+    this.audio.setMuted(this.settings.muted)
 
     this.kit = createSceneKit(this.ui.canvas)
     this.camera = new CameraRig(this.kit.camera)
@@ -98,8 +160,11 @@ export class Game {
       },
     })
     this.kit.scene.add(this.courseView.group, this.effects.group)
+    applyQuality(this.kit, this.quality)
+    this.checkRenderer()
 
     globalThis.addEventListener("resize", () => this.kit.resize())
+    globalThis.addEventListener("keydown", this.onKeyDown)
     this.input.attach(this.ui.canvas)
     this.ui.show("start")
     this.camera.snapTo(this.course.spawn, this.course.spawnYaw)
@@ -160,13 +225,57 @@ export class Game {
       failure: (message) => this.ui.showError(message),
       closed: (reason) => {
         if (!this.clock.locked || this.clock.phase === "countdown") {
-          this.ui.showError(`Disconnected from the room: ${reason}`)
+          this.ui.showError(`與房間的連線中斷：${reason}`)
         }
       },
     }
   }
 
+  private updateSettings(patch: Partial<Settings>): void {
+    this.settings = { ...this.settings, ...patch }
+    saveSettings(this.settings)
+  }
+
+  private setQuality(level: QualityLevel): void {
+    this.quality = level
+    applyQuality(this.kit, level)
+    this.fpsMeter.resetStreak()
+  }
+
+  /** Warn when the browser draws with the CPU (hardware acceleration off). */
+  private checkRenderer(): void {
+    const name = rendererName(this.kit.renderer)
+    this.ui.setGpuName(name === null ? "" : `繪圖裝置：${name}`)
+    const software = name !== null && isSoftwareRendererName(name)
+    this.ui.showGpuWarning(software)
+    if (software && this.settings.quality === null) this.setQuality("low")
+  }
+
+  /** Esc pauses a solo race and resumes it again. Party races cannot pause. */
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code !== "Escape" || event.repeat) return
+    if (this.paused) {
+      this.resume()
+      return
+    }
+    const phase = this.clock.phase
+    const running = phase === "countdown" || phase === "racing"
+    if (!running || this.director.currentMode !== "solo" || this.ui.currentScreen !== "hud") return
+    this.paused = true
+    this.audio.stopMusic()
+    this.ui.show("pause")
+  }
+
+  private resume(): void {
+    if (!this.paused) return
+    this.paused = false
+    this.fpsMeter.resetStreak()
+    this.ui.show("hud")
+    this.audio.startMusic()
+  }
+
   private stepSimulation(dt: number): void {
+    if (this.paused) return
     // Advance the clock first: it owns the world time every obstacle and NPC is
     // sampled at, so the snapshot below must be taken after the step.
     const tick = this.clock.tick(dt, this.director.currentMode === "solo")
@@ -227,7 +336,25 @@ export class Game {
     this.ui.showFinish(this.clock.raceMs, best.note, results)
   }
 
+  private trackFrameRate(dt: number): void {
+    const racing = this.clock.phase === "racing" && !this.paused
+    const autoQuality = this.settings.quality === null
+    if (this.fpsMeter.frame(dt, racing && autoQuality)) {
+      const next = lowerQuality(this.quality)
+      if (next !== null) {
+        this.setQuality(next)
+        this.ui.toast(`畫面較卡，畫質已自動調為「${QUALITY_PRESETS[next].label}」`)
+      }
+    }
+    const show = this.fpsFromUrl || this.settings.showFps
+    if (show)
+      this.ui.setFps(
+        `${Math.round(this.fpsMeter.fps)} FPS · 畫質${QUALITY_PRESETS[this.quality].label}`,
+      )
+  }
+
   private render(dt: number, nowMs: number): void {
+    this.trackFrameRate(dt)
     this.courseView.update(this.clock.worldTimeSec, this.reducedMotion)
     this.runner.render(dt)
     this.npcs.render(dt)
@@ -261,6 +388,7 @@ export class Game {
 
   dispose(): void {
     this.loop.stop()
+    globalThis.removeEventListener("keydown", this.onKeyDown)
     this.input.detach(this.ui.canvas)
     this.party.close()
     this.audio.dispose()

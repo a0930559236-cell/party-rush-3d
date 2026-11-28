@@ -1,6 +1,8 @@
 node_modules/
 dist/
+dist-offline/
 .build-stage/
+.build-stage-offline/
 .wrangler/
 # QA run artifacts are reproducible; the curated ones live in docs/media
 evidence/

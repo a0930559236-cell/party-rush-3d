@@ -2,6 +2,9 @@
 
 import * as THREE from "three"
 
+/** Same families as the CSS (styles/fonts.css), so labels match the UI. */
+const LABEL_FONT = '"Party Rush Latin", "Party Rush Rounded", system-ui, sans-serif'
+
 export type NameLabel = {
   readonly sprite: THREE.Sprite
   readonly dispose: () => void
@@ -13,7 +16,7 @@ export function createNameLabel(text: string): NameLabel {
   canvas.height = 64
   const context = canvas.getContext("2d")
   if (context === null) throw new Error("2D canvas context unavailable for the name label")
-  context.font = "600 34px system-ui, sans-serif"
+  context.font = `600 34px ${LABEL_FONT}`
   context.textAlign = "center"
   context.textBaseline = "middle"
   context.fillStyle = "rgba(42,36,64,0.82)"

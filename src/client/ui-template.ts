@@ -1,6 +1,15 @@
 /** The overlay markup and the small pure helpers the UI renders with. */
 
-export const SCREENS = ["start", "lobby", "hud", "finish", "error"] as const
+export const SCREENS = [
+  "start",
+  "courses",
+  "settings",
+  "lobby",
+  "hud",
+  "pause",
+  "finish",
+  "error",
+] as const
 export type Screen = (typeof SCREENS)[number]
 
 export class MissingElementError extends Error {
@@ -42,42 +51,83 @@ export const escapeHtml = (value: string): string =>
   })
 
 export const TEMPLATE = /* html */ `
-<canvas id="stage" aria-label="Wobble Rush 3D game view"></canvas>
+<canvas id="stage" aria-label="Party Rush 3D 遊戲畫面"></canvas>
 
 <section class="screen screen--start" data-screen="start">
   <div class="panel panel--start">
-    <h1 class="logo"><span class="logo__wobble">Wobble</span><span class="logo__rush">Rush</span><span class="logo__three">3D</span></h1>
-    <p class="tagline">Bounce, dive and wobble your way to the finish gate.</p>
+    <h1 class="logo"><span class="logo__wobble">Party</span><span class="logo__rush">Rush</span><span class="logo__three">3D</span></h1>
+    <p class="tagline">跑、跳、飛撲，闖過障礙衝向終點！</p>
+    <div class="notice" id="gpu-warning" hidden>
+      <strong>畫面可能會很卡</strong>
+      <span>瀏覽器目前沒有使用顯示卡繪圖。Edge 請到 <code>edge://settings/system</code> 開啟「可用時使用圖形加速」，再把瀏覽器完全關閉後重開；Chrome 在 <code>chrome://settings/system</code>。</span>
+    </div>
     <label class="field">
-      <span class="field__label">Racer name</span>
-      <input id="name-input" class="field__input" maxlength="16" placeholder="Wobbler" autocomplete="off" />
+      <span class="field__label">玩家名稱</span>
+      <input id="name-input" class="field__input" maxlength="16" placeholder="玩家" autocomplete="off" />
     </label>
     <fieldset class="colors">
-      <legend class="field__label">Colour</legend>
+      <legend class="field__label">角色顏色</legend>
       <div id="color-row" class="colors__row"></div>
     </fieldset>
     <div class="actions">
-      <button id="play-solo" class="btn btn--primary" type="button">Play Solo</button>
-      <button id="play-online" class="btn btn--secondary" type="button">Play Online</button>
+      <button id="play-solo" class="btn btn--primary" type="button">開始遊戲</button>
+      <button id="play-online" class="btn btn--secondary" type="button">線上遊玩</button>
     </div>
-    <label class="field field--inline">
-      <span class="field__label">Room code (optional)</span>
+    <label class="field field--inline" id="room-field">
+      <span class="field__label">房號（可不填）</span>
       <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="ABCD" autocomplete="off" />
     </label>
-    <p class="hint"><kbd>WASD</kbd> move · <kbd>Space</kbd> jump · <kbd>Shift</kbd> dive · <kbd>R</kbd> respawn</p>
+    <div class="menu-row">
+      <button id="open-settings" class="btn btn--ghost btn--small" type="button">設定</button>
+    </div>
+    <p class="hint"><kbd>WASD</kbd> 移動 · <kbd>空白鍵</kbd> 跳躍 · <kbd>Shift</kbd> 飛撲 · <kbd>R</kbd> 回檢查點 · <kbd>Esc</kbd> 暫停</p>
   </div>
-  <button id="sound-toggle" class="sound" type="button" aria-pressed="false">Sound on</button>
+  <button id="sound-toggle" class="sound" type="button" aria-pressed="false">音效：開</button>
+</section>
+
+<section class="screen screen--courses" data-screen="courses" hidden>
+  <div class="panel panel--wide">
+    <h2 class="panel__title">選擇關卡</h2>
+    <div id="course-list" class="course-list"></div>
+    <div class="actions actions--end">
+      <button id="courses-back" class="btn btn--ghost" type="button">返回</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen screen--settings" data-screen="settings" hidden>
+  <div class="panel">
+    <h2 class="panel__title">設定</h2>
+    <fieldset class="setting">
+      <legend class="field__label">畫質</legend>
+      <div class="segmented" id="quality-options">
+        <button type="button" class="segmented__item" data-quality="auto">自動</button>
+        <button type="button" class="segmented__item" data-quality="high">高</button>
+        <button type="button" class="segmented__item" data-quality="medium">中</button>
+        <button type="button" class="segmented__item" data-quality="low">低</button>
+      </div>
+      <p class="panel__hint" id="quality-note">畫面卡頓時請選「低」。自動：電腦用「中」，手機用「低」，太卡時會自動降一級。</p>
+    </fieldset>
+    <label class="toggle">
+      <input type="checkbox" id="fps-toggle" />
+      <span>在畫面左下角顯示幀數（FPS）</span>
+    </label>
+    <p class="panel__hint" id="gpu-name"></p>
+    <div class="actions actions--end">
+      <button id="settings-back" class="btn btn--primary" type="button">完成</button>
+    </div>
+  </div>
 </section>
 
 <section class="screen screen--lobby" data-screen="lobby" hidden>
   <div class="panel">
-    <h2 class="panel__title">Lobby</h2>
-    <p class="roomcode">Room <strong id="room-code">----</strong></p>
-    <p class="panel__hint">Share the code. Everyone readies up, then the race starts.</p>
+    <h2 class="panel__title">等待室</h2>
+    <p class="roomcode">房號 <strong id="room-code">----</strong></p>
+    <p class="panel__hint">把房號告訴朋友。所有人都按下準備後，比賽就會開始。</p>
     <ul id="player-list" class="players"></ul>
     <div class="actions">
-      <button id="ready-btn" class="btn btn--primary" type="button">I'm ready</button>
-      <button id="leave-btn" class="btn btn--ghost" type="button">Leave</button>
+      <button id="ready-btn" class="btn btn--primary" type="button">我準備好了</button>
+      <button id="leave-btn" class="btn btn--ghost" type="button">離開</button>
     </div>
   </div>
 </section>
@@ -85,34 +135,47 @@ export const TEMPLATE = /* html */ `
 <section class="screen screen--hud" data-screen="hud" hidden>
   <div class="hud">
     <div class="hud__timer" id="timer">00:00.000</div>
-    <div class="hud__pips" id="pips" aria-label="checkpoints"></div>
+    <div class="hud__pips" id="pips" aria-label="檢查點"></div>
     <div class="hud__place" id="place"></div>
   </div>
-  <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> move <kbd>Space</kbd> jump <kbd>Shift</kbd> dive <kbd>R</kbd> respawn</div>
+  <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> 移動 <kbd>空白鍵</kbd> 跳躍 <kbd>Shift</kbd> 飛撲 <kbd>R</kbd> 回檢查點 <kbd>Esc</kbd> 暫停</div>
   <div class="countdown" id="countdown" hidden></div>
+</section>
+
+<section class="screen screen--pause" data-screen="pause" hidden>
+  <div class="panel panel--narrow">
+    <h2 class="panel__title">暫停</h2>
+    <div class="actions actions--stack">
+      <button id="resume-btn" class="btn btn--primary" type="button">繼續</button>
+      <button id="pause-restart-btn" class="btn btn--secondary" type="button">重新開始</button>
+      <button id="pause-menu-btn" class="btn btn--ghost" type="button">回主選單</button>
+    </div>
+  </div>
 </section>
 
 <section class="screen screen--finish" data-screen="finish" hidden>
   <div class="panel panel--finish">
-    <h2 class="panel__title" id="finish-title">Finished!</h2>
+    <h2 class="panel__title" id="finish-title">抵達終點！</h2>
     <p class="finish-time" id="finish-time">00:00.000</p>
     <p class="finish-note" id="finish-note"></p>
     <ol id="results" class="results"></ol>
     <div class="actions">
-      <button id="restart-btn" class="btn btn--primary" type="button">Race again</button>
-      <button id="menu-btn" class="btn btn--ghost" type="button">Back to menu</button>
+      <button id="restart-btn" class="btn btn--primary" type="button">再玩一次</button>
+      <button id="menu-btn" class="btn btn--ghost" type="button">回主選單</button>
     </div>
   </div>
 </section>
 
 <section class="screen screen--error" data-screen="error" hidden>
   <div class="panel panel--error">
-    <h2 class="panel__title">Something failed to load</h2>
+    <h2 class="panel__title">發生錯誤</h2>
     <p class="error-message" id="error-message"></p>
-    <p class="panel__hint">Nothing was silently skipped — the game stops rather than run half-broken.</p>
-    <button id="error-reload" class="btn btn--primary" type="button">Reload</button>
+    <p class="panel__hint">遊戲已停止，避免在出錯的狀態下繼續執行。重新載入通常就能恢復。</p>
+    <button id="error-reload" class="btn btn--primary" type="button">重新載入</button>
   </div>
 </section>
 
+<div class="fps" id="fps" hidden></div>
+<div class="toast" id="toast" hidden></div>
 <div class="live" id="live" aria-live="polite"></div>
 `

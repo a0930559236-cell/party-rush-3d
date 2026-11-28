@@ -206,7 +206,7 @@ const waypoints: readonly Vec3[] = [
 
 export const SUNRISE_SCRAMBLE: CourseDefinition = {
   id: "sunrise-scramble",
-  name: "Sunrise Scramble",
+  name: "晨光樂園",
   spawn: { x: 0, y: 1.1, z: -4 },
   spawnYaw: 0,
   platforms,

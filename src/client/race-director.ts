@@ -38,7 +38,7 @@ export type RaceDirectorPorts = {
 
 export class RaceDirector {
   private mode: GameMode = "solo"
-  private selfName = "Wobbler"
+  private selfName = "玩家"
   private colorIndex = 0
   private results: readonly RaceResult[] = []
 

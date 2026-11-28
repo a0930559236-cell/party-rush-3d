@@ -150,6 +150,8 @@ export type SceneKit = {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly sun: THREE.DirectionalLight
+  /** Caps devicePixelRatio (quality presets) and re-applies the size. */
+  setPixelRatioCap(cap: number): void
   resize(): void
   render(): void
   dispose(): void
@@ -167,7 +169,8 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
     throw new WebGLUnavailableError(error instanceof Error ? error.message : String(error))
   }
 
-  renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, 2))
+  let pixelRatioCap = 2
+  renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, pixelRatioCap))
   renderer.setSize(globalThis.innerWidth, globalThis.innerHeight, false)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -240,12 +243,16 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
     scene,
     camera,
     sun,
+    setPixelRatioCap(cap) {
+      pixelRatioCap = cap
+      this.resize()
+    },
     resize() {
       const width = globalThis.innerWidth
       const height = globalThis.innerHeight
       camera.aspect = width / height
       camera.updateProjectionMatrix()
-      renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, 2))
+      renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, pixelRatioCap))
       renderer.setSize(width, height, false)
     },
     render() {

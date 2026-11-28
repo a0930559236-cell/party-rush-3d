@@ -20,18 +20,18 @@ import {
   type WorldSnapshot,
 } from "./types"
 
-/** Original playful racer names (not Fall Guys names). */
+/** Playful racer names for the computer opponents (original, not from any other game). */
 export const NPC_NAMES: readonly string[] = [
-  "Bolt Biscuit",
-  "Wobbly Wendy",
-  "Turbo Tofu",
-  "Captain Crumble",
-  "Zigzag Zelda",
-  "Pickle Rocket",
-  "Noodle Knight",
-  "Blimp Betty",
-  "Socks McGee",
-  "Fumblebee",
+  "閃電餅乾",
+  "搖搖小溫",
+  "豆腐快車",
+  "酥皮船長",
+  "之字小莉",
+  "酸瓜火箭",
+  "麵條騎士",
+  "飛船貝蒂",
+  "襪子先生",
+  "迷糊蜂",
 ]
 
 export type NpcRacer = {

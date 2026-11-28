@@ -6,6 +6,7 @@
 import { NET } from "../shared/constants"
 import type { ClientMessage, ServerMessage } from "../shared/protocol"
 import { decodeServerMessage, encodeClientMessage } from "../shared/protocol"
+import { apiUrl, roomSocketUrl } from "./server-config"
 
 export class NetworkError extends Error {
   readonly detail: string
@@ -36,8 +37,7 @@ export class NetClient {
   }
 
   static socketUrl(code: string): string {
-    const protocol = globalThis.location.protocol === "https:" ? "wss:" : "ws:"
-    return `${protocol}//${globalThis.location.host}/ws/${code}`
+    return roomSocketUrl(code)
   }
 
   /** Resolves once the socket is open; rejects with NetworkError otherwise. */
@@ -117,7 +117,7 @@ const SERVICE_STATUS_OPEN: ServiceStatus = { paused: false, resetsAt: null }
  */
 export async function fetchServiceStatus(fetcher: typeof fetch): Promise<ServiceStatus> {
   try {
-    const response = await fetcher("/api/status")
+    const response = await fetcher(apiUrl("/api/status"))
     if (!response.ok) return SERVICE_STATUS_OPEN
     const payload: unknown = await response.json()
     if (typeof payload !== "object" || payload === null) return SERVICE_STATUS_OPEN
@@ -133,7 +133,7 @@ export async function fetchServiceStatus(fetcher: typeof fetch): Promise<Service
 
 /** Asks the server for a fresh room code. */
 export async function createRoom(fetcher: typeof fetch = fetch): Promise<string> {
-  const response = await fetcher("/api/rooms", { method: "POST" })
+  const response = await fetcher(apiUrl("/api/rooms"), { method: "POST" })
   if (!response.ok) {
     let pauseDetail: string | null = null
     try {
