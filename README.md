@@ -1,3 +1,14 @@
+# Party Rush 3D
+
+Vibe Coding 期末專題：3D 派對障礙闖關遊戲。以 [code-yeongyu/wobble-rush-3d](https://github.com/code-yeongyu/wobble-rush-3d)（MIT 授權）為基礎改作，原作者的著作權聲明保留在 [`LICENSE`](LICENSE)。
+
+- 遊戲網址（GitHub Pages）：https://a0930559236-cell.github.io/party-rush-3d/
+- 多人連線（Cloudflare Workers）由組員負責，程式在 `src/server/` 等處保留。
+
+以下為原專案的說明。
+
+---
+
 # Wobble Rush 3D
 
 A bright, toy-like 3D obstacle-course racer that runs in the browser — single player against AI
