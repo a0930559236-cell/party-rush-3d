@@ -167,7 +167,7 @@ export const bouncePad = (
       { x: (x1 - x0) / 2, y: halfHeight, z: (z1 - z0) / 2 },
     ),
     launchSpeed: options.launchSpeed ?? 15,
-    boost: options.boost ?? { x: 0, y: 0, z: 4.5 },
+    boost: options.boost ?? { x: 0, y: 0, z: 13 },
     color: PALETTE.pad,
   }
 }

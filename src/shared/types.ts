@@ -173,7 +173,7 @@ export type BouncePadSpec = {
   readonly box: BoxCollider
   /** Upward speed at launch, m/s. */
   readonly launchSpeed: number
-  /** Horizontal velocity added at launch, m/s (zero for a straight-up pad). */
+  /** Minimum horizontal velocity at launch, m/s: speed along this direction is raised to at least its length (zero for a straight-up pad). */
   readonly boost: Vec3
   readonly color: string
 }

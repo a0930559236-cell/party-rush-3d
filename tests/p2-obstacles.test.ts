@@ -98,6 +98,55 @@ describe("bounce pad", () => {
     const { events } = run(course, forward, 1.2)
     expect(events).toContain("bounce")
   })
+
+  describe("boost is a guaranteed carry, not an add-on", () => {
+    const carry = flat(
+      [deck("floor", "path", "#fff", -6, 6, -6, 60)],
+      [bouncePad("pad", -2, 2, 3, 6, { boost: { x: 0, y: 0, z: 10 } })],
+    )
+    const launchSpeedZ = (input: PlayerInput, start: { x: number; y: number; z: number }) => {
+      const sim = createRunner(start, 0)
+      for (let t = 0; t < 2; t += FIXED_STEP_SEC) {
+        const events = stepRunner(
+          sim,
+          input,
+          createWorldSnapshot(carry, t),
+          FIXED_STEP_SEC,
+          carry.spawn,
+        )
+        if (events.some((e) => e.kind === "bounce")) return sim.velocity.z
+      }
+      throw new Error("never launched")
+    }
+
+    test("a runner standing still on the pad is carried forward", () => {
+      expect(launchSpeedZ(NEUTRAL_INPUT, { x: 0, y: 0.5, z: 4.5 })).toBeCloseTo(10, 1)
+    })
+
+    test("a runner already faster than the carry keeps their own speed", () => {
+      const fast = flat(carry.platforms, [
+        bouncePad("pad", -2, 2, 3, 6, { boost: { x: 0, y: 0, z: 4 } }),
+      ])
+      const sim = createRunner({ x: 0, y: 0.45, z: -5 }, 0)
+      let before = 0
+      for (let t = 0; t < 2; t += FIXED_STEP_SEC) {
+        const v = sim.velocity.z
+        const events = stepRunner(
+          sim,
+          forward,
+          createWorldSnapshot(fast, t),
+          FIXED_STEP_SEC,
+          fast.spawn,
+        )
+        if (events.some((e) => e.kind === "bounce")) {
+          before = v
+          break
+        }
+      }
+      expect(before).toBeGreaterThan(4)
+      expect(sim.velocity.z).toBeLessThanOrEqual(before + 0.5)
+    })
+  })
 })
 
 describe("ice", () => {

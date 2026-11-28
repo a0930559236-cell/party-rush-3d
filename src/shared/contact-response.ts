@@ -74,11 +74,17 @@ export function applyContactImpulses(
 /**
  * A bounce pad always throws to the same height: the launch replaces the
  * vertical speed (instead of blending) and the runner keeps its run plus the
- * pad's boost. `launched` holds full rise gravity until the apex.
+ * pad's guaranteed carry speed. `launched` holds full rise gravity until the apex.
  */
 function launchFromPad(sim: RunnerSim, impulse: ContactImpulse, events: SimEvent[]): void {
-  sim.velocity.x += impulse.direction.x * impulse.speed
-  sim.velocity.z += impulse.direction.z * impulse.speed
+  // `boost` is a guaranteed carry, not an add-on: speed along the pad's
+  // direction is raised to at least that much, so a runner who stood on the
+  // pad or half-pushed a touch stick still clears the gap, and a full-speed
+  // runner keeps their own run instead of being flung past the landing.
+  const along = sim.velocity.x * impulse.direction.x + sim.velocity.z * impulse.direction.z
+  const extra = Math.max(0, impulse.speed - along)
+  sim.velocity.x += impulse.direction.x * extra
+  sim.velocity.z += impulse.direction.z * extra
   sim.velocity.y = impulse.lift
   sim.grounded = false
   sim.jumpRising = false

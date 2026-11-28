@@ -62,6 +62,30 @@
   font-weight: 800;
   color: #fff;
   text-shadow: 0 3px 0 rgba(42, 36, 64, 0.7);
+  white-space: nowrap;
+}
+
+/* Portrait phones: the timer, pips and placement must share ~400 px. */
+@media (max-width: 520px) {
+  .hud {
+    inset: 10px 10px auto;
+    gap: 6px;
+  }
+  .hud__timer {
+    font-size: 24px;
+    padding: 4px 12px;
+  }
+  .hud__place {
+    font-size: 15px;
+    padding: 4px 10px;
+  }
+  .hud__pips {
+    gap: 3px;
+  }
+  .pip {
+    width: 12px;
+    height: 8px;
+  }
 }
 
 .controls-hint {

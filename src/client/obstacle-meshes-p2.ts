@@ -6,6 +6,7 @@
  */
 
 import * as THREE from "three"
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js"
 import { PALETTE } from "../shared/course"
 import type { BouncePadSpec, FallingTileSpec, PendulumSpec } from "../shared/types"
 import { boxMesh, type MeshTools } from "./obstacle-meshes"
@@ -169,16 +170,12 @@ export function buildTileSet(specs: readonly FallingTileSpec[], tools: MeshTools
   const first = specs[0]
   // All tiles on a course share one size; one instanced draw for the lot.
   const half = first?.box.halfExtents ?? { x: 1, y: 0.35, z: 1 }
-  const geometry = boxMesh(
-    {
-      center: { x: 0, y: 0, z: 0 },
-      halfExtents: { x: half.x * 0.96, y: half.y, z: half.z * 0.96 },
-      yaw: 0,
-    },
-    tools.vinyl.get("#ffffff"),
-    0.12,
-    tools,
-  ).geometry
+  // Dozens of instances: one bevel segment (~100 triangles) instead of the
+  // usual three (~600) — at tile size the difference is invisible.
+  const geometry = tools.geometry.get(
+    `tile:${half.x}:${half.y}:${half.z}`,
+    () => new RoundedBoxGeometry(half.x * 1.92, half.y * 2, half.z * 1.92, 1, 0.12),
+  )
   const mesh = new THREE.InstancedMesh(
     geometry,
     tools.vinyl.get("#ffffff", { roughness: 0.4, clearcoat: 0.3 }),
