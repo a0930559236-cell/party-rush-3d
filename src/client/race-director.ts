@@ -6,6 +6,7 @@
 
 import { NET } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
+import type { NpcDifficulty } from "../shared/npc"
 import type { RaceResult, RoomPhase } from "../shared/room"
 import type { CourseDefinition } from "../shared/types"
 import { asCheckpointIndex, assertNever } from "../shared/types"
@@ -18,7 +19,19 @@ import type { RaceClock } from "./race-clock"
 import type { RemoteRunners } from "./remote-runners"
 import type { Ui } from "./ui"
 
-const SOLO_NPC_COUNT = 4
+/**
+ * A solo race fills the field the plan asks for — you plus 7 — with a mix of
+ * difficulties so the pack spreads out (規劃書 5.4).
+ */
+const SOLO_FIELD: readonly NpcDifficulty[] = [
+  "hard",
+  "normal",
+  "easy",
+  "normal",
+  "hard",
+  "easy",
+  "normal",
+]
 
 export type GameMode = "solo" | "party"
 
@@ -72,7 +85,7 @@ export class RaceDirector {
     this.selfName = name
     this.applyColor(colorIndex)
     remotes.clear()
-    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_NPC_COUNT)
+    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_FIELD.length, SOLO_FIELD)
     this.beginRace()
   }
 
@@ -111,7 +124,7 @@ export class RaceDirector {
       ui.show("lobby")
       return
     }
-    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_NPC_COUNT)
+    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_FIELD.length, SOLO_FIELD)
     this.beginRace()
   }
 

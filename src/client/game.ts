@@ -8,9 +8,10 @@
  * and rendering.
  */
 
+import type * as THREE from "three"
 import { RUNNER } from "../shared/constants"
 import { COURSES, DEV_COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
-import { themeFor } from "../shared/course-themes"
+import { themeFor, themeOrDefault } from "../shared/course-themes"
 import { FallingTileClock } from "../shared/falling-tiles"
 import type {
   CourseDefinition,
@@ -20,10 +21,12 @@ import type {
   WorldSnapshot,
 } from "../shared/types"
 import { createWorldSnapshot } from "../shared/world"
+import { Ambient } from "./ambient"
 import { AudioKit } from "./audio"
 import { benchRequested, runBench } from "./bench"
 import { createOrbit, updateOrbit } from "./camera-math"
 import { CameraRig } from "./camera-rig"
+import { CourseIntro } from "./course-intro"
 import { CourseView } from "./course-view"
 import { runCrowdPass } from "./crowd-pass"
 import { installDebugApi } from "./debug-api"
@@ -70,6 +73,7 @@ export class Game {
   private readonly input = new InputSource()
   private course: CourseDefinition = SUNRISE_SCRAMBLE
   private courseView: CourseView
+  private ambient: Ambient
   private readonly tiles = new FallingTileClock()
   /** Courses on the select screen; ?dev=1 adds the obstacle test yard. */
   private readonly courses: readonly CourseDefinition[]
@@ -95,6 +99,8 @@ export class Game {
    * this is set a solo countdown waits and the canvas keeps its last frame.
    */
   private warming: Promise<void> | null = null
+  /** Fly-over before a solo countdown; the countdown waits while it plays. */
+  private intro: CourseIntro | null = null
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -116,6 +122,7 @@ export class Game {
           this.director.startSolo(name, colorIndex)
           // NPCs, labels and the course are all in the scene now.
           void this.warmUp()
+          this.startIntro()
         },
         onPlayOnline: (name, colorIndex, code) =>
           void this.director.startParty(name, colorIndex, code),
@@ -167,7 +174,11 @@ export class Game {
 
     this.kit = createSceneKit(this.ui.canvas)
     this.camera = new CameraRig(this.kit.camera)
-    this.courseView = new CourseView(this.course)
+    const theme = themeOrDefault(this.course.id)
+    this.courseView = new CourseView(this.course, theme)
+    this.kit.applyTheme(theme)
+    this.ambient = new Ambient(theme.ambient)
+    if (this.ambient.points !== null) this.kit.scene.add(this.ambient.points)
     this.remotes = new RemoteRunners(this.kit.scene)
     this.npcs = new NpcPack(this.kit.scene, this.course)
     this.party = new PartyLink(partyEvents(this.partyPorts()))
@@ -193,12 +204,14 @@ export class Game {
     })
     this.kit.scene.add(this.courseView.group, this.effects.group)
     applyQuality(this.kit, this.quality)
+    this.ambient.setQuality(this.quality, this.kit.renderer.getPixelRatio())
     this.checkRenderer()
     void this.warmUp()
 
     globalThis.addEventListener("resize", () => this.kit.resize())
     globalThis.addEventListener("keydown", this.onKeyDown)
     this.input.attach(this.ui.canvas)
+    this.ui.canvas.addEventListener("pointerdown", () => this.intro?.skip())
     this.ui.show("start")
     this.camera.snapTo(this.course.spawn, this.course.spawnYaw)
     installDebugApi({
@@ -297,9 +310,16 @@ export class Game {
     if (next === undefined) return
     this.kit.scene.remove(this.courseView.group)
     this.courseView.dispose()
+    if (this.ambient.points !== null) this.kit.scene.remove(this.ambient.points)
+    this.ambient.dispose()
     this.course = next
-    this.courseView = new CourseView(next)
+    const theme = themeOrDefault(next.id)
+    this.kit.applyTheme(theme)
+    this.courseView = new CourseView(next, theme)
     this.kit.scene.add(this.courseView.group)
+    this.ambient = new Ambient(theme.ambient)
+    this.ambient.setQuality(this.quality, this.kit.renderer.getPixelRatio())
+    if (this.ambient.points !== null) this.kit.scene.add(this.ambient.points)
     applyQuality(this.kit, this.quality)
     this.npcs.setCourse(next)
     this.runner.setCourse(next)
@@ -330,8 +350,31 @@ export class Game {
   private setQuality(level: QualityLevel): void {
     this.quality = level
     applyQuality(this.kit, level)
+    this.ambient.setQuality(level, this.kit.renderer.getPixelRatio())
     this.fpsMeter.resetStreak()
     void this.warmUp()
+  }
+
+  /** Solo races open with a fly-over of the course (skipped with reduced motion). */
+  private startIntro(): void {
+    if (this.reducedMotion) return
+    this.intro = new CourseIntro(this.course)
+    const number = this.courses.findIndex((course) => course.id === this.course.id) + 1
+    this.ui.toast(number > 0 ? `第 ${number} 關　${this.course.name}` : this.course.name)
+  }
+
+  /** Camera pose for the intro this frame, or null when no intro is playing. */
+  private flyIntro(dt: number): THREE.Vector3 | null {
+    if (this.intro === null) return null
+    const pose = this.intro.advance(dt)
+    if (pose === null) {
+      this.intro = null
+      this.camera.snapTo(this.runner.sim.position, this.course.spawnYaw)
+      return null
+    }
+    this.kit.camera.position.copy(pose.position)
+    this.kit.camera.lookAt(pose.target)
+    return pose.target
   }
 
   /** Compile every material in the scene off the main thread where possible. */
@@ -362,6 +405,10 @@ export class Game {
 
   /** Esc pauses a solo race and resumes it again. Party races cannot pause. */
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (this.intro !== null) {
+      this.intro.skip()
+      return
+    }
     if (event.code !== "Escape" || event.repeat) return
     if (this.paused) {
       this.resume()
@@ -386,7 +433,8 @@ export class Game {
   private stepSimulation(dt: number): void {
     if (this.paused) return
     // A party clock follows the server, so only a solo countdown waits.
-    if (this.warming !== null && this.director.currentMode === "solo") return
+    if ((this.warming !== null || this.intro !== null) && this.director.currentMode === "solo")
+      return
     // Advance the clock first: it owns the world time every obstacle and NPC is
     // sampled at, so the snapshot below must be taken after the step.
     const tick = this.clock.tick(dt, this.director.currentMode === "solo")
@@ -471,6 +519,7 @@ export class Game {
   private render(dt: number, nowMs: number): void {
     this.trackFrameRate(dt)
     this.courseView.update(this.clock.worldTimeSec, this.reducedMotion, this.tiles)
+    this.ambient.update(nowMs / 1000, this.kit.camera.position, this.reducedMotion)
     this.runner.render(dt)
     this.npcs.render(dt)
     this.remotes.render(nowMs, dt)
@@ -478,9 +527,14 @@ export class Game {
 
     const sim = this.runner.sim
     this.orbit = updateOrbit(this.orbit, this.input.takeOrbitDelta(), sim.velocity, dt)
-    this.camera.update(sim.position, sim.velocity, this.orbit, dt, this.reducedMotion)
-    this.kit.sun.position.set(sim.position.x + 28, 46, sim.position.z - 18)
-    this.kit.sun.target.position.set(sim.position.x, 0, sim.position.z)
+    const pose = this.warming === null ? this.flyIntro(dt) : null
+    const focus = pose ?? sim.position
+    if (pose === null) {
+      this.camera.update(sim.position, sim.velocity, this.orbit, dt, this.reducedMotion)
+    }
+    // The shadow-casting sun follows whatever the camera is looking at.
+    this.kit.sun.position.set(focus.x + 28, 46, focus.z - 18)
+    this.kit.sun.target.position.set(focus.x, 0, focus.z)
     this.kit.sun.target.updateMatrixWorld()
 
     if (this.clock.phase === "racing") {

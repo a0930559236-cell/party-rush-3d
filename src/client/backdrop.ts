@@ -11,6 +11,10 @@
 import * as THREE from "three"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import { PALETTE } from "../shared/course"
+import type { BackdropKind } from "../shared/course-themes"
+import { createFrostBackdrop } from "./backdrop-frost"
+import type { BackdropSet } from "./backdrop-kit"
+import { createNeonBackdrop } from "./backdrop-neon"
 import { createVinyl } from "./scene-kit"
 
 type CloudItem = {
@@ -70,7 +74,7 @@ function blimpGeometry(hullColor: string): THREE.BufferGeometry {
   return merged
 }
 
-export class Backdrop {
+export class Backdrop implements BackdropSet {
   readonly group = new THREE.Group()
   private readonly clouds: CloudItem[] = []
   private readonly cloudMeshes: THREE.InstancedMesh[] = []
@@ -200,5 +204,17 @@ export class Backdrop {
     })
     for (const geometry of geometries) geometry.dispose()
     for (const material of materials) material.dispose()
+  }
+}
+
+/** The backdrop set for a course theme (規劃書 4.1). */
+export function createBackdrop(kind: BackdropKind): BackdropSet {
+  switch (kind) {
+    case "sunrise":
+      return new Backdrop()
+    case "frost":
+      return createFrostBackdrop()
+    case "neon":
+      return createNeonBackdrop()
   }
 }

@@ -9,6 +9,7 @@ import * as THREE from "three"
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import { PALETTE } from "../shared/course"
+import { type CourseTheme, SUNRISE_THEME } from "../shared/course-themes"
 import type { TileStateReader } from "../shared/falling-tiles"
 import { NO_TILE_TOUCHES } from "../shared/falling-tiles"
 import { bumperSphereAt, moverBoxAt, pendulumAngleAt, sweeperArmAt } from "../shared/obstacles"
@@ -20,7 +21,8 @@ import type {
   SweeperSpec,
 } from "../shared/types"
 import { assertNever } from "../shared/types"
-import { Backdrop } from "./backdrop"
+import { createBackdrop } from "./backdrop"
+import type { BackdropSet } from "./backdrop-kit"
 import { buildCheckpointFlags, buildFinishGate, type FinishGate } from "./course-furniture"
 import {
   type BumperSet,
@@ -49,6 +51,7 @@ export class CourseView {
   private readonly vinyl = new VinylCache()
   private readonly geometry = new GeometryCache()
   private readonly mergedGeometries: THREE.BufferGeometry[] = []
+  private readonly glowMaterials: THREE.Material[] = []
   private readonly sweepers: SweeperMesh[] = []
   private readonly movers: MoverMesh[] = []
   private readonly bumpers: BumperSet
@@ -57,14 +60,16 @@ export class CourseView {
   private readonly tiles: TileSet | null
   private readonly tileColor = new THREE.Color()
   private readonly tileBase: THREE.Color[] = []
-  private readonly backdrop = new Backdrop()
+  private readonly backdrop: BackdropSet
   private readonly finish: FinishGate
   private readonly finishBeamBaseY: number
   private readonly scratchMatrix = new THREE.Matrix4()
   private readonly ringMatrix = new THREE.Matrix4()
 
-  constructor(course: CourseDefinition) {
+  constructor(course: CourseDefinition, theme: CourseTheme = SUNRISE_THEME) {
+    this.backdrop = createBackdrop(theme.backdrop)
     this.buildDecks(course.platforms)
+    if (theme.deckGlow !== null) this.buildDeckGlow(course.platforms, theme.deckGlow)
 
     const bumperSpecs: BumperSpec[] = []
     const sweeperSpecs: SweeperSpec[] = []
@@ -207,6 +212,51 @@ export class CourseView {
     this.mergedGeometries.push(skirts)
   }
 
+  /**
+   * Night course: a glowing strip round every deck's top edge, the colour
+   * cycling per deck. Unlit and untone-mapped so it stays neon-bright; merged
+   * into one mesh per colour.
+   */
+  private buildDeckGlow(platforms: readonly Platform[], colors: readonly string[]): void {
+    const parts = colors.map(() => [] as THREE.BufferGeometry[])
+    const strip = (cx: number, cy: number, cz: number, sx: number, sz: number, yaw: number) => {
+      const geometry = new THREE.BoxGeometry(sx, 0.08, sz)
+      geometry.translate(cx, 0, cz)
+      geometry.rotateY(yaw)
+      geometry.translate(0, cy, 0)
+      return geometry
+    }
+    platforms.forEach((platform, index) => {
+      const { center, halfExtents, yaw } = platform.box
+      const top = center.y + halfExtents.y + 0.02
+      const w = 0.14
+      const bucket = parts[index % colors.length]
+      if (bucket === undefined) return
+      const pieces = [
+        strip(-halfExtents.x + w / 2, top, 0, w, halfExtents.z * 2, yaw),
+        strip(halfExtents.x - w / 2, top, 0, w, halfExtents.z * 2, yaw),
+        strip(0, top, -halfExtents.z + w / 2, halfExtents.x * 2, w, yaw),
+        strip(0, top, halfExtents.z - w / 2, halfExtents.x * 2, w, yaw),
+      ]
+      for (const piece of pieces) {
+        piece.translate(center.x, 0, center.z)
+        bucket.push(piece)
+      }
+    })
+    parts.forEach((bucket, index) => {
+      if (bucket.length === 0) return
+      const merged = mergeGeometries(bucket)
+      for (const part of bucket) part.dispose()
+      const material = new THREE.MeshBasicMaterial({
+        color: colors[index] ?? "#FFFFFF",
+        toneMapped: false,
+      })
+      this.glowMaterials.push(material)
+      this.group.add(new THREE.Mesh(merged, material))
+      this.mergedGeometries.push(merged)
+    })
+  }
+
   /** A runner launched off this pad (ignored for other obstacles). */
   bounced(obstacleId: string, timeSec: number): void {
     const pad = this.pads.get(obstacleId)
@@ -281,6 +331,7 @@ export class CourseView {
 
   dispose(): void {
     for (const geometry of this.mergedGeometries) geometry.dispose()
+    for (const material of this.glowMaterials) material.dispose()
     this.finish.dispose()
     this.backdrop.dispose()
     this.vinyl.dispose()

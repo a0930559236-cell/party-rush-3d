@@ -9,7 +9,7 @@ import type * as THREE from "three"
 import { RUNNER } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
 import type { CrowdBody } from "../shared/crowd"
-import type { NpcRacer } from "../shared/npc"
+import type { NpcDifficulty, NpcRacer } from "../shared/npc"
 import { createNpcRacers, npcInput, updateNpcProgress } from "../shared/npc"
 import { createRunner, respawnRunner, stepRunner } from "../shared/player"
 import type {
@@ -84,9 +84,13 @@ export class NpcPack {
     return this.entries.map((entry) => entry.sim.position.z)
   }
 
-  spawn(seed: number, count: number): void {
+  spawn(
+    seed: number,
+    count: number,
+    difficulty: NpcDifficulty | readonly NpcDifficulty[] = "normal",
+  ): void {
     this.dispose()
-    for (const racer of createNpcRacers(this.course, seed, count)) {
+    for (const racer of createNpcRacers(this.course, seed, count, difficulty)) {
       const spawn = startOffset(this.course.spawn, racer.colorIndex)
       const view = new RunnerView(
         RUNNER_COLORS[racer.colorIndex % RUNNER_COLORS.length] ?? "#5CC9F5",

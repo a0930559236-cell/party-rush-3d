@@ -7,7 +7,14 @@
  * the fields on `NpcRacer`.
  */
 
-import { NPC, RUNNER } from "./constants"
+import { FIXED_STEP_SEC, NPC, RUNNER } from "./constants"
+import {
+  hazardsOf,
+  hubDetour,
+  openLaneOffset,
+  pendulumBlocks,
+  sweeperCallsForJump,
+} from "./npc-hazards"
 import { hashString, mulberry32, type Rng, randomRange } from "./rng"
 import {
   asPlayerId,
@@ -34,14 +41,69 @@ export const NPC_NAMES: readonly string[] = [
   "迷糊蜂",
 ]
 
+export const NPC_DIFFICULTIES = ["easy", "normal", "hard"] as const
+export type NpcDifficulty = (typeof NPC_DIFFICULTIES)[number]
+
+export type NpcProfile = {
+  readonly label: string
+  /** Run-speed multiplier range; each racer draws one. */
+  readonly minSkill: number
+  readonly maxSkill: number
+  /** Delay before reacting to a ledge or gap, s. */
+  readonly reactionSec: number
+  /** Steering noise: a sloppier racer weaves more. */
+  readonly wobbleAmplitude: number
+  /** Share of pendulums / sweepers the racer actually times (the rest it charges). */
+  readonly caution: number
+  /** Sidesteps holes in the floor instead of jumping into the next one. */
+  readonly avoidsHoles: boolean
+}
+
+/**
+ * 規劃書 5.4: the three levels differ in reaction time, mistakes and top
+ * speed. "normal" keeps the original racers' numbers exactly.
+ */
+export const NPC_PROFILES: Readonly<Record<NpcDifficulty, NpcProfile>> = {
+  easy: {
+    label: "簡單",
+    minSkill: 0.7,
+    maxSkill: 0.82,
+    reactionSec: 0.3,
+    wobbleAmplitude: 0.5,
+    caution: 0.4,
+    avoidsHoles: true,
+  },
+  normal: {
+    label: "普通",
+    minSkill: NPC.minSkill,
+    maxSkill: NPC.maxSkill,
+    reactionSec: NPC.reactionSec,
+    wobbleAmplitude: NPC.wobbleAmplitude,
+    caution: 0.85,
+    avoidsHoles: true,
+  },
+  hard: {
+    label: "困難",
+    minSkill: 0.95,
+    maxSkill: 1,
+    reactionSec: 0.1,
+    wobbleAmplitude: 0.18,
+    caution: 1,
+    avoidsHoles: true,
+  },
+}
+
 export type NpcRacer = {
   readonly id: PlayerId
   readonly name: string
   readonly colorIndex: number
-  /** 0.82..1.0 multiplier on run speed; makes the pack spread out. */
+  readonly difficulty: NpcDifficulty
+  /** Multiplier on run speed drawn from the difficulty's range; spreads the pack. */
   readonly skill: number
   waypointIndex: number
   reactionTimer: number
+  /** Seconds spent waiting at the current hazard; past PATIENCE_SEC it goes anyway. */
+  holdSec: number
   wobblePhase: number
   finishedAtMs: number | null
 }
@@ -92,21 +154,31 @@ const clamp = (value: number, min: number, max: number): number =>
  * are drawn from a seeded shuffle of `NPC_NAMES` without repetition; when
  * `count` exceeds the pool, later cycles get a numeric suffix.
  */
-export function createNpcRacers(course: CourseDefinition, seed: number, count: number): NpcRacer[] {
+export function createNpcRacers(
+  course: CourseDefinition,
+  seed: number,
+  count: number,
+  difficulty: NpcDifficulty | readonly NpcDifficulty[] = "normal",
+): NpcRacer[] {
   const rng = mulberry32((seed ^ hashString(course.id)) >>> 0)
   const names = shuffle(NPC_NAMES, rng)
   const racers: NpcRacer[] = []
   for (let i = 0; i < count; i++) {
     const cycle = Math.floor(i / names.length)
     const base = names[i % names.length] ?? `Racer ${i + 1}`
+    const level: NpcDifficulty =
+      typeof difficulty === "string" ? difficulty : (difficulty[i % difficulty.length] ?? "normal")
+    const profile = NPC_PROFILES[level]
     racers.push({
       id: asPlayerId(`npc-${i}`),
       name: cycle === 0 ? base : `${base} ${cycle + 1}`,
       colorIndex: i,
-      skill: randomRange(rng, NPC.minSkill, NPC.maxSkill),
+      difficulty: level,
+      skill: randomRange(rng, profile.minSkill, profile.maxSkill),
       waypointIndex: 0,
       reactionTimer: 0,
       wobblePhase: randomRange(rng, 0, Math.PI * 2),
+      holdSec: 0,
       finishedAtMs: null,
     })
   }
@@ -162,31 +234,49 @@ export function npcInput(
     return NEUTRAL_INPUT
   }
 
+  const profile = NPC_PROFILES[npc.difficulty]
   const dx = target.x - sim.position.x
   const dz = target.z - sim.position.z
   const dist = Math.hypot(dx, dz)
   const dirX = dist > 1e-6 ? dx / dist : 0
   const dirZ = dist > 1e-6 ? dz / dist : 0
+  const steer = steerDirection(npc, profile, sim, course, world, dirX, dirZ)
 
   // NPCs steer in world space with cameraYaw fixed at 0, where the right-hand
   // axis is -X. Negating dirX expresses the world direction in the same
   // camera-relative strafe channel a human's D key uses.
-  let forward = dirZ * npc.skill
-  let strafe = -dirX * npc.skill
-  strafe += Math.sin(timeSec * 2 * Math.PI * NPC.wobbleHz + npc.wobblePhase) * NPC.wobbleAmplitude
+  let forward = steer.z * npc.skill
+  let strafe = -steer.x * npc.skill
+  strafe +=
+    Math.sin(timeSec * 2 * Math.PI * NPC.wobbleHz + npc.wobblePhase) * profile.wobbleAmplitude
+
+  // Pendulums: wait short of the swing plane until the ball has gone by.
+  // A racer that has waited PATIENCE_SEC goes anyway, like an impatient human,
+  // so no swing timing can park it for good.
+  const blocked = sim.grounded && waitsForPendulum(npc, profile, sim, course, dirX, dirZ, timeSec)
+  // npcInput runs once per fixed simulation step, so it can keep the clock.
+  npc.holdSec = blocked ? npc.holdSec + FIXED_STEP_SEC : 0
+  if (blocked && npc.holdSec < PATIENCE_SEC) {
+    forward = 0
+    strafe = 0
+  }
 
   // Jump: rising-edge only, gated by the reaction-delay state machine.
-  const jumpCondition = detectJumpCondition(sim, target, dist, dirX, dirZ, world)
+  const jumpCondition = detectJumpCondition(sim, target, dist, steer.x, steer.z, world)
   let jumpPressed = false
   if (jumpCondition) {
     if (npc.reactionTimer === 0) {
-      npc.reactionTimer = NPC.reactionSec
+      npc.reactionTimer = profile.reactionSec
     } else if (npc.reactionTimer === REACTION_READY) {
       jumpPressed = true
       npc.reactionTimer = JUMP_LATCHED
     }
   } else if (npc.reactionTimer !== 0) {
     npc.reactionTimer = 0
+  }
+  // Sweepers are timed, not reacted to: the jump fires the moment it would clear the arm.
+  if (!jumpPressed && sim.grounded && jumpsSweeper(npc, profile, sim, course, timeSec)) {
+    jumpPressed = true
   }
   // Keep the key held for the whole rise so the jump reaches full height.
   const jumpHeld = jumpPressed || sim.jumpRising
@@ -206,6 +296,89 @@ export function npcInput(
   strafe = clamp(Number.isFinite(strafe) ? strafe : 0, -1, 1)
 
   return { forward, strafe, jumpHeld, jumpPressed, divePressed, cameraYaw: 0 }
+}
+
+/** Deterministic per racer and hazard: does this racer time this one? */
+const isCareful = (npc: NpcRacer, profile: NpcProfile, hazardId: string): boolean =>
+  profile.caution >= 1 || (hashString(`${npc.id}|${hazardId}`) % 1000) / 1000 < profile.caution
+
+/**
+ * Direction to run: straight at the waypoint, bent around a hole in the floor,
+ * and on ice aimed at the velocity the racer wants instead of the way it
+ * faces, so it counter-steers a slide instead of drifting off the edge.
+ */
+function steerDirection(
+  npc: NpcRacer,
+  profile: NpcProfile,
+  sim: RunnerSim,
+  course: CourseDefinition,
+  world: WorldSnapshot,
+  dirX: number,
+  dirZ: number,
+): { x: number; z: number } {
+  let x = dirX
+  let z = dirZ
+  const detour = hubDetour(course, sim, world, dirX, dirZ)
+  if (detour !== null) {
+    const ax = detour.x - sim.position.x
+    const az = detour.z - sim.position.z
+    const length = Math.hypot(ax, az)
+    if (length > 1e-6) {
+      x = ax / length
+      z = az / length
+    }
+  }
+  if (profile.avoidsHoles) {
+    const lane = openLaneOffset(sim, dirX, dirZ, world, NPC.jumpLookAhead * 0.9)
+    if (lane !== null) {
+      x = dirX * 2 + dirZ * lane
+      z = dirZ * 2 - dirX * lane
+    }
+  }
+  if (sim.grounded && sim.surfaceFriction < 0.6) {
+    const top = RUNNER.runSpeed * npc.skill
+    x = x * top - sim.velocity.x * ICE_CORRECTION
+    z = z * top - sim.velocity.z * ICE_CORRECTION
+  }
+  const length = Math.hypot(x, z)
+  return length > 1e-6 ? { x: x / length, z: z / length } : { x: dirX, z: dirZ }
+}
+
+/** Longest a racer waits for one pendulum, s. */
+const PATIENCE_SEC = 2.5
+
+/** Share of the current slide cancelled by ice steering. */
+const ICE_CORRECTION = 0.6
+
+function waitsForPendulum(
+  npc: NpcRacer,
+  profile: NpcProfile,
+  sim: RunnerSim,
+  course: CourseDefinition,
+  dirX: number,
+  dirZ: number,
+  timeSec: number,
+): boolean {
+  const planned = RUNNER.runSpeed * npc.skill * 0.9
+  for (const spec of hazardsOf(course).pendulums) {
+    if (!isCareful(npc, profile, spec.id)) continue
+    if (pendulumBlocks(spec, sim, dirX, dirZ, timeSec, planned, profile.reactionSec)) return true
+  }
+  return false
+}
+
+function jumpsSweeper(
+  npc: NpcRacer,
+  profile: NpcProfile,
+  sim: RunnerSim,
+  course: CourseDefinition,
+  timeSec: number,
+): boolean {
+  for (const spec of hazardsOf(course).sweepers) {
+    if (!isCareful(npc, profile, spec.id)) continue
+    if (sweeperCallsForJump(spec, sim, timeSec)) return true
+  }
+  return false
 }
 
 /**

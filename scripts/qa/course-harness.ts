@@ -11,11 +11,17 @@
 import { FIXED_STEP_SEC } from "../../src/shared/constants"
 import { COURSES, DEV_COURSES } from "../../src/shared/course"
 import { FallingTileClock } from "../../src/shared/falling-tiles"
-import { createNpcRacers, npcInput, updateNpcProgress } from "../../src/shared/npc"
+import {
+  createNpcRacers,
+  NPC_DIFFICULTIES,
+  type NpcDifficulty,
+  npcInput,
+  updateNpcProgress,
+} from "../../src/shared/npc"
 import { createRunner, stepRunner } from "../../src/shared/player"
 import { createWorldSnapshot } from "../../src/shared/world"
 
-// Usage: bun run scripts/qa/course-harness.ts [seed] [count] [course-id]
+// Usage: bun run scripts/qa/course-harness.ts [seed] [count] [course-id] [easy|normal|hard|mixed]
 const courseId = Bun.argv[4] ?? "sunrise-scramble"
 const found = [...COURSES, ...DEV_COURSES].find((c) => c.id === courseId)
 if (found === undefined) throw new Error(`unknown course ${courseId}`)
@@ -24,7 +30,15 @@ const tiles = new FallingTileClock()
 const RADIUS = 0.45
 const seed = Number(Bun.argv[2] ?? 42)
 const count = Number(Bun.argv[3] ?? 5)
-const racers = createNpcRacers(course, seed, count)
+const level = Bun.argv[5] ?? "normal"
+const difficulty: NpcDifficulty | readonly NpcDifficulty[] =
+  level === "mixed"
+    ? NPC_DIFFICULTIES
+    : (NPC_DIFFICULTIES.find((d) => d === level) ??
+      (() => {
+        throw new Error(`unknown difficulty ${level}`)
+      })())
+const racers = createNpcRacers(course, seed, count, difficulty)
 const sims = racers.map((_r, i) =>
   createRunner(
     { x: course.spawn.x + ((i % 4) - 1.5) * 1.5, y: course.spawn.y, z: course.spawn.z },
@@ -78,7 +92,7 @@ for (let i = 0; i < racers.length; i++) {
   const top = maxZ[i] ?? -99
   const stuck = stuckAt[i] ?? { z: -99, sec: 0 }
   console.log(
-    `${racer.name.padEnd(12)} skill=${racer.skill.toFixed(2)} ` +
+    `${racer.name.padEnd(12)} ${racer.difficulty.padEnd(6)} skill=${racer.skill.toFixed(2)} ` +
       `${f === null ? `STUCK maxZ=${top.toFixed(1)} (last progress ${stuck.sec.toFixed(0)}s, wp=${racer.waypointIndex})` : `finished ${f.toFixed(1)}s`} falls=${falls[i] ?? 0}`,
   )
 }

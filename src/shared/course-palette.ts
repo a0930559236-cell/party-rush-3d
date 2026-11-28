@@ -19,6 +19,17 @@ export const PALETTE = {
   tileAlt: "#FFE08A",
   ice: "#B8E4FF",
   finish: "#FFD62E",
+  // 冰晶雪嶺: packed snow, glacier-blue rest pads, mint ferries.
+  snow: "#E2EEFB",
+  snowAlt: "#C6DDF5",
+  glacierRest: "#7FE3C4",
+  frostMover: "#5CC9F5",
+  // 霓虹夜城: dark decks (the glow strips carry the colour), teal rest pads.
+  nightDeck: "#2B2259",
+  nightDeckAlt: "#3A2C78",
+  nightRest: "#1E6F7A",
+  neonTile: "#A45CFF",
+  neonTileAlt: "#2FC4F0",
   ink: "#2A2440",
   skyTop: "#7FA8FF",
   skyHorizon: "#FFE0C0",

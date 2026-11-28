@@ -68,10 +68,12 @@ export const makeNpc = (): NpcRacer => ({
   id: asPlayerId("npc-test"),
   name: "Test Racer",
   colorIndex: 0,
+  difficulty: "normal",
   skill: 1,
   waypointIndex: 0,
   reactionTimer: 0,
   wobblePhase: 0,
+  holdSec: 0,
   finishedAtMs: null,
 })
 

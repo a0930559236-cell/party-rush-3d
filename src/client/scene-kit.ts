@@ -5,7 +5,7 @@
 
 import * as THREE from "three"
 import { CAMERA } from "../shared/constants"
-import { PALETTE } from "../shared/course"
+import { type CourseTheme, SUNRISE_THEME } from "../shared/course-themes"
 
 export class WebGLUnavailableError extends Error {
   constructor(cause: string) {
@@ -56,13 +56,13 @@ export function createVinyl(color: string, options: VinylOptions = {}): THREE.Me
  * ambient and adds three dim light cards, so clearcoat still reads as glossy
  * plastic without nuking albedo or shadows.
  */
-function createStudioEnvironment(): THREE.Scene {
+function createStudioEnvironment(theme: CourseTheme): THREE.Scene {
   const scene = new THREE.Scene()
   const domeGeometry = new THREE.SphereGeometry(50, 32, 24)
   const positions = domeGeometry.getAttribute("position")
   const colors = new Float32Array(positions.count * 3)
-  const top = new THREE.Color(PALETTE.skyTop).multiplyScalar(0.65)
-  const horizon = new THREE.Color(PALETTE.skyHorizon).multiplyScalar(0.65)
+  const top = new THREE.Color(theme.sky.top).multiplyScalar(0.65)
+  const horizon = new THREE.Color(theme.sky.horizon).multiplyScalar(0.65)
   const scratch = new THREE.Color()
   for (let index = 0; index < positions.count; index += 1) {
     const height = THREE.MathUtils.clamp((positions.getY(index) / 50 + 0.25) / 1.1, 0, 1)
@@ -79,6 +79,7 @@ function createStudioEnvironment(): THREE.Scene {
   scene.add(dome)
 
   const card = (
+    tint: string,
     width: number,
     height: number,
     intensity: number,
@@ -88,17 +89,15 @@ function createStudioEnvironment(): THREE.Scene {
   ): void => {
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, height),
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(intensity, intensity * 0.96, intensity * 0.9),
-      }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(tint).multiplyScalar(intensity) }),
     )
     mesh.position.set(x, y, z)
     mesh.lookAt(0, 0, 0)
     scene.add(mesh)
   }
-  card(24, 16, 2.5, 12, 30, -10)
-  card(16, 10, 1.5, -18, 22, 14)
-  card(10, 8, 0.9, 0, 8, -30)
+  card(theme.studio.key, 24, 16, 2.5, 12, 30, -10)
+  card(theme.studio.rim, 16, 10, 1.5, -18, 22, 14)
+  card(theme.studio.key, 10, 8, 0.9, 0, 8, -30)
   return scene
 }
 
@@ -112,8 +111,8 @@ function createSky(): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> {
     // is exactly the DESIGN.md gradient (ACES would wash it to grey).
     toneMapped: false,
     uniforms: {
-      topColor: { value: new THREE.Color(PALETTE.skyTop) },
-      horizonColor: { value: new THREE.Color(PALETTE.skyHorizon) },
+      topColor: { value: new THREE.Color(SUNRISE_THEME.sky.top) },
+      horizonColor: { value: new THREE.Color(SUNRISE_THEME.sky.horizon) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPosition;
@@ -150,6 +149,8 @@ export type SceneKit = {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly sun: THREE.DirectionalLight
+  /** Sky, fog, light and reflections for a course (規劃書 4.1). */
+  applyTheme(theme: CourseTheme): void
   /** Caps devicePixelRatio (quality presets) and re-applies the size. */
   setPixelRatioCap(cap: number): void
   resize(): void
@@ -188,21 +189,29 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
   // Built-in materials tone-map fogged fragments toward the fog colour, so
   // pre-brighten it: after ACES it lands back on the authored horizon tone
   // and distant geometry dissolves seamlessly into the sky.
-  scene.fog = new THREE.Fog(new THREE.Color(PALETTE.skyHorizon).multiplyScalar(1.22), 120, 340)
+  const fog = new THREE.Fog(new THREE.Color(SUNRISE_THEME.fog.color).multiplyScalar(1.22), 120, 340)
+  scene.fog = fog
   const sky = createSky()
   scene.add(sky)
 
-  // Studio reflections: what makes the plastic read as plastic.
+  // Studio reflections: what makes the plastic read as plastic. Rebuilt per
+  // theme so night gloss reflects neon, not a sunny studio.
   const pmrem = new THREE.PMREMGenerator(renderer)
-  const studio = createStudioEnvironment()
-  const environment = pmrem.fromScene(studio, 0.04)
-  scene.environment = environment.texture
-  studio.traverse((object) => {
-    if (object instanceof THREE.Mesh) {
-      object.geometry.dispose()
-      if (object.material instanceof THREE.Material) object.material.dispose()
-    }
-  })
+  let environment: THREE.WebGLRenderTarget | null = null
+  const buildEnvironment = (theme: CourseTheme): void => {
+    const studio = createStudioEnvironment(theme)
+    const next = pmrem.fromScene(studio, 0.04)
+    environment?.dispose()
+    environment = next
+    scene.environment = next.texture
+    studio.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose()
+        if (object.material instanceof THREE.Material) object.material.dispose()
+      }
+    })
+  }
+  buildEnvironment(SUNRISE_THEME)
 
   const camera = new THREE.PerspectiveCamera(
     CAMERA.fov,
@@ -233,6 +242,7 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
 
   const bounce = new THREE.HemisphereLight(0xbfd8ff, 0xffd9b8, 0.25)
   scene.add(bounce)
+  let currentTheme = SUNRISE_THEME
 
   // QA inspection surface: automated checks read renderer.info and shadow state.
   Object.defineProperty(globalThis, "wobbleScene", {
@@ -247,6 +257,22 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
     scene,
     camera,
     sun,
+    applyTheme(theme) {
+      if (theme === currentTheme) return
+      currentTheme = theme
+      sky.material.uniforms.topColor?.value.set(theme.sky.top)
+      sky.material.uniforms.horizonColor?.value.set(theme.sky.horizon)
+      fog.color.set(theme.fog.color).multiplyScalar(1.22)
+      fog.near = theme.fog.near
+      fog.far = theme.fog.far
+      sun.color.set(theme.sun.color)
+      sun.intensity = theme.sun.intensity
+      bounce.color.set(theme.fill.sky)
+      bounce.groundColor.set(theme.fill.ground)
+      bounce.intensity = theme.fill.intensity
+      renderer.toneMappingExposure = theme.exposure
+      buildEnvironment(theme)
+    },
     setPixelRatioCap(cap) {
       pixelRatioCap = cap
       this.resize()
@@ -263,7 +289,7 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
       renderer.render(scene, camera)
     },
     dispose() {
-      environment.dispose()
+      environment?.dispose()
       pmrem.dispose()
       sky.geometry.dispose()
       sky.material.dispose()
