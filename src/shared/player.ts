@@ -125,6 +125,8 @@ export function createRunner(spawn: Vec3, yaw: number): RunnerSim {
     carry: { x: 0, y: 0, z: 0 },
     lastContactId: null,
     contactLockout: 0,
+    surfaceFriction: 1,
+    launched: false,
   }
 }
 
@@ -149,6 +151,8 @@ export function respawnRunner(sim: RunnerSim, respawnPoint: Vec3): void {
   sim.carry.z = 0
   sim.lastContactId = null
   sim.contactLockout = 0
+  sim.surfaceFriction = 1
+  sim.launched = false
 }
 
 /**
@@ -179,7 +183,8 @@ export function stepRunner(
   // Jump: fresh presses refill the buffer; the buffer fires on the ground or
   // inside the coyote window, and never twice for one airborne spell.
   if (sim.stumbleTimer <= 0 && input.jumpPressed) sim.jumpBuffer = RUNNER.jumpBufferSec
-  const canJump = sim.grounded || sim.timeSinceGrounded <= RUNNER.coyoteSec
+  // No jump straight off a bounce pad: it would cut the launch short.
+  const canJump = !sim.launched && (sim.grounded || sim.timeSinceGrounded <= RUNNER.coyoteSec)
   if (sim.jumpBuffer > 0 && !sim.jumpRising && canJump) {
     sim.velocity.y = RUNNER.jumpSpeed
     sim.grounded = false
@@ -217,18 +222,32 @@ export function stepRunner(
     const wishX = sin * forward - cos * strafe
     const wishZ = cos * forward + sin * strafe
     const diving = sim.diveTimer > 0
+    const grip = sim.grounded ? sim.surfaceFriction : 1
     const accel =
       (diving
         ? RUNNER.airAccel * DIVE_STEER_FACTOR
         : sim.grounded
-          ? RUNNER.groundAccel
+          ? RUNNER.groundAccel * grip
           : RUNNER.airAccel) * authority
-    if (horizontalSpeed(sim.velocity) <= RUNNER.runSpeed) {
+    if (sim.launched) {
+      // Off a bounce pad: keep the launch speed, steer its direction only, so
+      // the pad's boost carries the runner across the gap it was built for.
+      const speed = Math.max(horizontalSpeed(sim.velocity), RUNNER.runSpeed * magnitude)
+      const wishLength = Math.hypot(wishX, wishZ)
+      if (wishLength > 1e-9) {
+        approachHorizontal(
+          sim.velocity,
+          (wishX / wishLength) * speed,
+          (wishZ / wishLength) * speed,
+          accel * dt,
+        )
+      }
+    } else if (horizontalSpeed(sim.velocity) <= RUNNER.runSpeed) {
       approachHorizontal(sim.velocity, wishX * RUNNER.runSpeed, wishZ * RUNNER.runSpeed, accel * dt)
     } else {
       // Faster than runSpeed from an external impulse: decay naturally with
       // friction, never snap-clamped back to the cap.
-      const friction = (sim.grounded ? RUNNER.groundFriction : RUNNER.airFriction) * dt
+      const friction = (sim.grounded ? RUNNER.groundFriction * grip : RUNNER.airFriction) * dt
       decayHorizontal(sim.velocity, friction, RUNNER.runSpeed)
       if (diving) {
         // A dive commits but keeps a whisper of steering control.
@@ -237,14 +256,16 @@ export function stepRunner(
       }
     }
   } else {
-    const friction = (sim.grounded ? RUNNER.groundFriction : RUNNER.airFriction) * dt
+    const grip = sim.grounded ? sim.surfaceFriction : 1
+    const friction = (sim.grounded ? RUNNER.groundFriction * grip : RUNNER.airFriction) * dt
     decayHorizontal(sim.velocity, friction, 0)
   }
 
   // Gravity: held jump floats, released jump cuts short (variable height),
   // falls are snappy, and terminal velocity is capped.
   if (sim.velocity.y > 0) {
-    sim.velocity.y -= (input.jumpHeld ? RUNNER.gravityRise : RUNNER.gravityCut) * dt
+    const floaty = input.jumpHeld || sim.launched
+    sim.velocity.y -= (floaty ? RUNNER.gravityRise : RUNNER.gravityCut) * dt
   } else {
     sim.velocity.y -= RUNNER.gravityFall * dt
   }
@@ -268,6 +289,8 @@ export function stepRunner(
   sim.velocity.y = contact.velocity.y
   sim.velocity.z = contact.velocity.z
   sim.grounded = contact.grounded
+  sim.surfaceFriction = contact.friction
+  if (sim.grounded) sim.launched = false
   sim.carry.x = contact.carry.x
   sim.carry.y = contact.carry.y
   sim.carry.z = contact.carry.z

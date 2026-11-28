@@ -9,12 +9,19 @@
  * Usage: bun run scripts/qa/course-harness.ts [seed] [racers]
  */
 import { FIXED_STEP_SEC } from "../../src/shared/constants"
-import { SUNRISE_SCRAMBLE } from "../../src/shared/course"
+import { COURSES, DEV_COURSES } from "../../src/shared/course"
+import { FallingTileClock } from "../../src/shared/falling-tiles"
 import { createNpcRacers, npcInput, updateNpcProgress } from "../../src/shared/npc"
 import { createRunner, stepRunner } from "../../src/shared/player"
 import { createWorldSnapshot } from "../../src/shared/world"
 
-const course = SUNRISE_SCRAMBLE
+// Usage: bun run scripts/qa/course-harness.ts [seed] [count] [course-id]
+const courseId = Bun.argv[4] ?? "sunrise-scramble"
+const found = [...COURSES, ...DEV_COURSES].find((c) => c.id === courseId)
+if (found === undefined) throw new Error(`unknown course ${courseId}`)
+const course = found
+const tiles = new FallingTileClock()
+const RADIUS = 0.45
 const seed = Number(Bun.argv[2] ?? 42)
 const count = Number(Bun.argv[3] ?? 5)
 const racers = createNpcRacers(course, seed, count)
@@ -33,7 +40,7 @@ let t = 0
 const LIMIT = 180
 while (t < LIMIT) {
   t += FIXED_STEP_SEC
-  const world = createWorldSnapshot(course, t)
+  const world = createWorldSnapshot(course, t, tiles)
   for (let i = 0; i < racers.length; i++) {
     const racer = racers[i]
     const sim = sims[i]
@@ -49,6 +56,10 @@ while (t < LIMIT) {
       respawn,
     )
     updateNpcProgress(racer, sim, course, FIXED_STEP_SEC)
+    if (sim.grounded) {
+      const tile = world.fallingTileUnder(sim.position, RADIUS)
+      if (tile !== null) tiles.touch(tile, t)
+    }
     for (const e of events) {
       if (e.kind === "respawn") falls[i] = (falls[i] ?? 0) + 1
       if (e.kind === "finish") finished[i] = t

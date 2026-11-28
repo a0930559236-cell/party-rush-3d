@@ -34,6 +34,10 @@ export function applyContactImpulses(
     if (sim.contactLockout > 0 && impulse.obstacle === sim.lastContactId) continue
     sim.lastContactId = impulse.obstacle
     sim.contactLockout = CONTACT_LOCKOUT_SEC
+    if (impulse.kind === "pad") {
+      launchFromPad(sim, impulse, events)
+      continue
+    }
     // Blend the throw with the runner's own motion: keep a share of the
     // current velocity, take the higher of rise and imparted lift, and scale
     // the slam by depth — a graze (depth 0) imparts 65%, a full slam 100%.
@@ -44,6 +48,7 @@ export function applyContactImpulses(
     sim.velocity.y = Math.max(sim.velocity.y, impulse.lift)
     switch (impulse.kind) {
       case "sweeper":
+      case "pendulum":
         sim.stumbleTimer = RUNNER.stumbleSec
         events.push({
           kind: "hit",
@@ -64,4 +69,24 @@ export function applyContactImpulses(
         assertNever(impulse.kind, "ContactImpulse.kind")
     }
   }
+}
+
+/**
+ * A bounce pad always throws to the same height: the launch replaces the
+ * vertical speed (instead of blending) and the runner keeps its run plus the
+ * pad's boost. `launched` holds full rise gravity until the apex.
+ */
+function launchFromPad(sim: RunnerSim, impulse: ContactImpulse, events: SimEvent[]): void {
+  sim.velocity.x += impulse.direction.x * impulse.speed
+  sim.velocity.z += impulse.direction.z * impulse.speed
+  sim.velocity.y = impulse.lift
+  sim.grounded = false
+  sim.jumpRising = false
+  sim.launched = true
+  events.push({
+    kind: "bounce",
+    position: impulse.point,
+    obstacle: impulse.obstacle,
+    impactSpeed: impulse.lift,
+  })
 }

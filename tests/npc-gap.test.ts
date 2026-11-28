@@ -33,11 +33,13 @@ const worldWithGap = (gapFrom: number, gapTo: number): WorldSnapshot => ({
     velocity,
     grounded: true,
     carry: ZERO_VEC3,
+    friction: 1,
     impulses: [],
   }),
   checkpointAt: () => null,
   isFinished: () => false,
   hasFallen: (position) => position.y < -14,
+  fallingTileUnder: () => null,
   supportHeightAt: (_x, z) => (z >= gapFrom && z <= gapTo ? null : 0),
 })
 
@@ -57,6 +59,8 @@ const sim = (z: number): RunnerSim => ({
   carry: { x: 0, y: 0, z: 0 },
   lastContactId: null,
   contactLockout: 0,
+  surfaceFriction: 1,
+  launched: false,
 })
 
 describe("NPC gap handling", () => {
@@ -99,6 +103,7 @@ describe("NPC gap handling", () => {
     const probed: number[] = []
     const world: WorldSnapshot = {
       ...worldWithGap(200, 210),
+      fallingTileUnder: () => null,
       supportHeightAt: (_x, z) => {
         probed.push(z)
         return 0

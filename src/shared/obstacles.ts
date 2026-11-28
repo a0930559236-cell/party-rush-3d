@@ -5,7 +5,15 @@
  * multiplayer agree bit-for-bit. No Date.now(), no Math.random().
  */
 
-import type { BoxCollider, BumperSpec, MoverSpec, SphereCollider, SweeperSpec, Vec3 } from "./types"
+import type {
+  BoxCollider,
+  BumperSpec,
+  MoverSpec,
+  PendulumSpec,
+  SphereCollider,
+  SweeperSpec,
+  Vec3,
+} from "./types"
 import { vec3 } from "./types"
 
 const DEG_TO_RAD = Math.PI / 180
@@ -102,4 +110,47 @@ export function bumperSphereAt(spec: BumperSpec, timeSec: number): SphereCollide
     center: vec3(spec.center.x, spec.center.y + bob, spec.center.z),
     radius: spec.radius,
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Pendulum
+ * ------------------------------------------------------------------ */
+
+/** Swing angle from straight down, radians, and its rate of change. */
+export function pendulumAngleAt(
+  spec: PendulumSpec,
+  timeSec: number,
+): { angle: number; rate: number } {
+  const omega = TWO_PI / spec.periodSec
+  const phase = omega * (timeSec + spec.phaseSec)
+  const amplitude = spec.amplitudeDeg * DEG_TO_RAD
+  return { angle: amplitude * Math.sin(phase), rate: amplitude * omega * Math.cos(phase) }
+}
+
+/** Unit horizontal direction of the swing plane. */
+export function pendulumAxis(spec: PendulumSpec): Vec3 {
+  return vec3(Math.cos(spec.swingYaw), 0, -Math.sin(spec.swingYaw))
+}
+
+/** The ball at `timeSec`. */
+export function pendulumBobAt(spec: PendulumSpec, timeSec: number): SphereCollider {
+  const { angle } = pendulumAngleAt(spec, timeSec)
+  const axis = pendulumAxis(spec)
+  const out = Math.sin(angle) * spec.length
+  return {
+    center: vec3(
+      spec.pivot.x + axis.x * out,
+      spec.pivot.y - Math.cos(angle) * spec.length,
+      spec.pivot.z + axis.z * out,
+    ),
+    radius: spec.bobRadius,
+  }
+}
+
+/** Velocity of the ball's centre at `timeSec`. */
+export function pendulumBobVelocityAt(spec: PendulumSpec, timeSec: number): Vec3 {
+  const { angle, rate } = pendulumAngleAt(spec, timeSec)
+  const axis = pendulumAxis(spec)
+  const along = Math.cos(angle) * spec.length * rate
+  return vec3(axis.x * along, Math.sin(angle) * spec.length * rate, axis.z * along)
 }

@@ -46,12 +46,23 @@ export function startOffset(spawn: Vec3, index: number): Vec3 {
 
 export class NpcPack {
   private readonly scene: THREE.Scene
-  private readonly course: CourseDefinition
+  private course: CourseDefinition
   private readonly entries: NpcEntry[] = []
 
   constructor(scene: THREE.Scene, course: CourseDefinition) {
     this.scene = scene
     this.course = course
+  }
+
+  /** Switch courses; call spawn() afterwards. */
+  setCourse(course: CourseDefinition): void {
+    this.dispose()
+    this.course = course
+  }
+
+  /** Every NPC's simulation state, for world interactions like falling tiles. */
+  sims(): readonly RunnerSim[] {
+    return this.entries.map((entry) => entry.sim)
   }
 
   get size(): number {

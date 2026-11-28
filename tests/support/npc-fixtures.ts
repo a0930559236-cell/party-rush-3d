@@ -30,12 +30,14 @@ export const makeWorld = (
     velocity,
     grounded: true,
     carry: ZERO_VEC3,
+    friction: 1,
     impulses: [],
   }),
   checkpointAt: () => null,
   isFinished: () => false,
   hasFallen,
   supportHeightAt,
+  fallingTileUnder: () => null,
 })
 
 export const makeSim = (
@@ -58,6 +60,8 @@ export const makeSim = (
   carry: { x: 0, y: 0, z: 0 },
   lastContactId: null,
   contactLockout: 0,
+  surfaceFriction: 1,
+  launched: false,
 })
 
 export const makeNpc = (): NpcRacer => ({

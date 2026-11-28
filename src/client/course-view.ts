@@ -9,8 +9,17 @@ import * as THREE from "three"
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import { PALETTE } from "../shared/course"
-import { bumperSphereAt, moverBoxAt, sweeperArmAt } from "../shared/obstacles"
-import type { BumperSpec, CourseDefinition, Platform, SweeperSpec } from "../shared/types"
+import type { TileStateReader } from "../shared/falling-tiles"
+import { NO_TILE_TOUCHES } from "../shared/falling-tiles"
+import { bumperSphereAt, moverBoxAt, pendulumAngleAt, sweeperArmAt } from "../shared/obstacles"
+import type {
+  BumperSpec,
+  CourseDefinition,
+  FallingTileSpec,
+  Platform,
+  SweeperSpec,
+} from "../shared/types"
+import { assertNever } from "../shared/types"
 import { Backdrop } from "./backdrop"
 import { buildCheckpointFlags, buildFinishGate, type FinishGate } from "./course-furniture"
 import {
@@ -22,7 +31,18 @@ import {
   type MoverMesh,
   type SweeperMesh,
 } from "./obstacle-meshes"
+import {
+  buildBouncePad,
+  buildPendulum,
+  buildTileSet,
+  type PadMesh,
+  type PendulumMesh,
+  padSquash,
+  type TileSet,
+} from "./obstacle-meshes-p2"
 import { GeometryCache, VinylCache } from "./render-cache"
+
+const TILE_WARNING = new THREE.Color(PALETTE.hazard)
 
 export class CourseView {
   readonly group = new THREE.Group()
@@ -32,6 +52,11 @@ export class CourseView {
   private readonly sweepers: SweeperMesh[] = []
   private readonly movers: MoverMesh[] = []
   private readonly bumpers: BumperSet
+  private readonly pendulums: PendulumMesh[] = []
+  private readonly pads = new Map<string, PadMesh>()
+  private readonly tiles: TileSet | null
+  private readonly tileColor = new THREE.Color()
+  private readonly tileBase: THREE.Color[] = []
   private readonly backdrop = new Backdrop()
   private readonly finish: FinishGate
   private readonly finishBeamBaseY: number
@@ -43,20 +68,47 @@ export class CourseView {
 
     const bumperSpecs: BumperSpec[] = []
     const sweeperSpecs: SweeperSpec[] = []
+    const tileSpecs: FallingTileSpec[] = []
     for (const spec of course.obstacles) {
-      if (spec.kind === "bumper") {
-        bumperSpecs.push(spec)
-      } else if (spec.kind === "sweeper") {
-        sweeperSpecs.push(spec)
-        const sweeper = buildSweeper(spec, this.tools())
-        this.group.add(sweeper.group)
-        this.sweepers.push(sweeper)
-      } else {
-        const mover = buildMover(spec, this.tools())
-        this.group.add(mover.mesh)
-        this.movers.push(mover)
+      switch (spec.kind) {
+        case "bumper":
+          bumperSpecs.push(spec)
+          break
+        case "sweeper": {
+          sweeperSpecs.push(spec)
+          const sweeper = buildSweeper(spec, this.tools())
+          this.group.add(sweeper.group)
+          this.sweepers.push(sweeper)
+          break
+        }
+        case "mover": {
+          const mover = buildMover(spec, this.tools())
+          this.group.add(mover.mesh)
+          this.movers.push(mover)
+          break
+        }
+        case "pendulum": {
+          const pendulum = buildPendulum(spec, this.tools())
+          this.group.add(pendulum.group)
+          this.pendulums.push(pendulum)
+          break
+        }
+        case "bouncePad": {
+          const pad = buildBouncePad(spec, this.tools())
+          this.group.add(pad.group)
+          this.pads.set(spec.id, pad)
+          break
+        }
+        case "fallingTile":
+          tileSpecs.push(spec)
+          break
+        default:
+          assertNever(spec, "CourseView")
       }
     }
+    this.tiles = tileSpecs.length > 0 ? buildTileSet(tileSpecs, this.tools()) : null
+    for (const spec of tileSpecs) this.tileBase.push(new THREE.Color(spec.color))
+    if (this.tiles !== null) this.group.add(this.tiles.group)
     this.group.add(buildSweeperHubs(sweeperSpecs, this.tools()))
     this.bumpers = buildBumperSet(bumperSpecs, this.tools())
     this.group.add(this.bumpers.group)
@@ -96,15 +148,17 @@ export class CourseView {
       // Decks are the calm surface: matte enough that the sun does not blow a
       // white hotspot across them. Gloss is reserved for hazards, so "shiny"
       // always means "this one moves and hurts".
-      const roughness = platform.kind === "bridge" ? 0.5 : 0.56
+      // Exception: ice is glassy on purpose — it is the surface that betrays you.
+      const icy = (platform.friction ?? 1) < 1
+      const roughness = icy ? 0.12 : platform.kind === "bridge" ? 0.5 : 0.56
       const key = `${platform.color}|${roughness}`
       let bucket = buckets.get(key)
       if (bucket === undefined) {
         bucket = {
           material: this.vinyl.get(platform.color, {
             roughness,
-            clearcoat: 0.12,
-            clearcoatRoughness: 0.5,
+            clearcoat: icy ? 0.9 : 0.12,
+            clearcoatRoughness: icy ? 0.05 : 0.5,
           }),
           parts: [],
         }
@@ -153,7 +207,51 @@ export class CourseView {
     this.mergedGeometries.push(skirts)
   }
 
-  update(timeSec: number, reducedMotion: boolean): void {
+  /** A runner launched off this pad (ignored for other obstacles). */
+  bounced(obstacleId: string, timeSec: number): void {
+    const pad = this.pads.get(obstacleId)
+    if (pad !== undefined) pad.bouncedAt = timeSec
+  }
+
+  /** Forget per-race visual state (pad squash). */
+  resetRace(): void {
+    for (const pad of this.pads.values()) pad.bouncedAt = null
+  }
+
+  private updateTiles(timeSec: number, tiles: TileStateReader): void {
+    if (this.tiles === null) return
+    const { mesh, specs } = this.tiles
+    specs.forEach((spec, index) => {
+      const view = tiles.viewAt(spec.id, timeSec)
+      const base = this.tileBase[index] ?? TILE_WARNING
+      let { x, y, z } = spec.box.center
+      let scale = 1
+      this.tileColor.copy(base)
+      if (view.phase === "shaking") {
+        // Wobble harder and blush red as the drop approaches.
+        const urgency = view.elapsed / 0.8
+        x += Math.sin(timeSec * 55 + index) * 0.07 * urgency
+        z += Math.cos(timeSec * 47 + index) * 0.07 * urgency
+        this.tileColor.lerp(TILE_WARNING, Math.min(1, urgency * 1.2))
+      } else if (view.phase === "gone") {
+        const t = view.elapsed
+        y -= 0.5 * 14 * t * t
+        scale = Math.max(0, 1 - Math.max(0, t - 0.5) / 0.5)
+        this.tileColor.lerp(TILE_WARNING, 1)
+      }
+      this.scratchMatrix.makeScale(scale, scale, scale).setPosition(x, y, z)
+      mesh.setMatrixAt(index, this.scratchMatrix)
+      mesh.setColorAt(index, this.tileColor)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true
+  }
+
+  update(timeSec: number, reducedMotion: boolean, tiles: TileStateReader = NO_TILE_TOUCHES): void {
+    for (const { spec, swing } of this.pendulums)
+      swing.rotation.z = pendulumAngleAt(spec, timeSec).angle
+    for (const pad of this.pads.values()) pad.top.scale.y = padSquash(pad.bouncedAt, timeSec)
+    this.updateTiles(timeSec, tiles)
     for (const { spec, arm } of this.sweepers) {
       const box = sweeperArmAt(spec, timeSec)
       arm.position.set(box.center.x, box.center.y, box.center.z)

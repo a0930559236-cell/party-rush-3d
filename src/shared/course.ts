@@ -5,6 +5,6 @@
  * catalog in `course-catalog.ts`.
  */
 
-export { COURSES } from "./course-catalog"
+export { COURSES, DEV_COURSES } from "./course-catalog"
 export { PALETTE, RUNNER_COLORS } from "./course-palette"
 export { SUNRISE_SCRAMBLE } from "./sunrise-scramble"

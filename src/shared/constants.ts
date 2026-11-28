@@ -122,3 +122,12 @@ export const COURSE_METRICS = {
   /** Sweeper arm underside height above the deck, m — clears a full jump. */
   sweeperClearance: 0.55,
 } as const
+
+export const FALLING_TILE = {
+  /** Warning wobble after the first step, s — still solid. */
+  shakeSec: 0.8,
+  /** Time the tile stays gone before it returns, s. */
+  goneSec: 3,
+  /** How close the runner's feet must be to the tile top to count as standing on it, m. */
+  standTolerance: 0.15,
+} as const

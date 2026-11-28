@@ -8,9 +8,17 @@
  * and rendering.
  */
 
-import { COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
+import { RUNNER } from "../shared/constants"
+import { COURSES, DEV_COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
 import { themeFor } from "../shared/course-themes"
-import type { PlayerId } from "../shared/types"
+import { FallingTileClock } from "../shared/falling-tiles"
+import type {
+  CourseDefinition,
+  PlayerId,
+  RunnerSim,
+  SimEvent,
+  WorldSnapshot,
+} from "../shared/types"
 import { createWorldSnapshot } from "../shared/world"
 import { AudioKit } from "./audio"
 import { createOrbit, updateOrbit } from "./camera-math"
@@ -57,8 +65,11 @@ export class Game {
   private readonly effects = new Effects()
   private readonly audio = new AudioKit()
   private readonly input = new InputSource()
-  private readonly course = SUNRISE_SCRAMBLE
-  private readonly courseView: CourseView
+  private course: CourseDefinition = SUNRISE_SCRAMBLE
+  private courseView: CourseView
+  private readonly tiles = new FallingTileClock()
+  /** Courses on the select screen; ?dev=1 adds the obstacle test yard. */
+  private readonly courses: readonly CourseDefinition[]
   private readonly remotes: RemoteRunners
   private readonly npcs: NpcPack
   private readonly party: PartyLink
@@ -84,12 +95,16 @@ export class Game {
     this.coarsePointer = globalThis.matchMedia("(pointer: coarse)").matches
     this.fpsFromUrl = new URLSearchParams(globalThis.location.search).get("fps") === "1"
     this.settings = loadSettings()
+    const dev = new URLSearchParams(globalThis.location.search).get("dev") === "1"
+    this.courses = dev ? [...COURSES, ...DEV_COURSES] : COURSES
     this.quality = this.settings.quality ?? defaultQuality(this.coarsePointer)
     this.ui = new Ui(
       root,
       {
-        // P1: only one course exists, so the chosen id is not needed yet (P3 switches courses).
-        onPlaySolo: (name, colorIndex, _courseId) => this.director.startSolo(name, colorIndex),
+        onPlaySolo: (name, colorIndex, courseId) => {
+          this.switchCourse(courseId)
+          this.director.startSolo(name, colorIndex)
+        },
         onPlayOnline: (name, colorIndex, code) =>
           void this.director.startParty(name, colorIndex, code),
         onReady: (ready) => this.party.send({ type: "ready", ready }),
@@ -125,7 +140,7 @@ export class Game {
         online: multiplayerEnabled(),
         profile: loadProfile(),
         settings: this.settings,
-        courses: COURSES.map((course) => {
+        courses: this.courses.map((course) => {
           const theme = themeFor(course.id)
           return {
             id: course.id,
@@ -145,6 +160,7 @@ export class Game {
     this.npcs = new NpcPack(this.kit.scene, this.course)
     this.party = new PartyLink(partyEvents(this.partyPorts()))
     this.runner = new LocalRunner(this.kit.scene, this.course, RUNNER_COLORS[0] ?? "#FF7A5C")
+    const game = this
     this.director = new RaceDirector({
       ui: this.ui,
       audio: this.audio,
@@ -154,9 +170,13 @@ export class Game {
       remotes: this.remotes,
       npcs: this.npcs,
       party: this.party,
-      course: this.course,
+      get course() {
+        return game.course
+      },
       onRunnersReset: () => {
         this.orbit = createOrbit(this.course.spawnYaw)
+        this.tiles.reset()
+        this.courseView.resetRace()
       },
     })
     this.kit.scene.add(this.courseView.group, this.effects.group)
@@ -231,6 +251,38 @@ export class Game {
     }
   }
 
+  /** Rebuild the course scenery and point every runner at another course. */
+  private switchCourse(courseId: string): void {
+    if (courseId === this.course.id) return
+    const next = this.courses.find((course) => course.id === courseId)
+    if (next === undefined) return
+    this.kit.scene.remove(this.courseView.group)
+    this.courseView.dispose()
+    this.course = next
+    this.courseView = new CourseView(next)
+    this.kit.scene.add(this.courseView.group)
+    applyQuality(this.kit, this.quality)
+    this.npcs.setCourse(next)
+    this.runner.setCourse(next)
+    this.camera.snapTo(next.spawn, next.spawnYaw)
+  }
+
+  /** Anyone standing on a falling tile starts its countdown. */
+  private touchTiles(world: WorldSnapshot, sims: readonly RunnerSim[]): void {
+    for (const sim of sims) {
+      if (!sim.grounded) continue
+      const tile = world.fallingTileUnder(sim.position, RUNNER.radius)
+      if (tile !== null) this.tiles.touch(tile, this.clock.worldTimeSec)
+    }
+  }
+
+  /** Pads squash when someone launches off them. */
+  private animatePads(events: readonly SimEvent[]): void {
+    for (const event of events) {
+      if (event.kind === "bounce") this.courseView.bounced(event.obstacle, this.clock.worldTimeSec)
+    }
+  }
+
   private updateSettings(patch: Partial<Settings>): void {
     this.settings = { ...this.settings, ...patch }
     saveSettings(this.settings)
@@ -279,7 +331,7 @@ export class Game {
     // Advance the clock first: it owns the world time every obstacle and NPC is
     // sampled at, so the snapshot below must be taken after the step.
     const tick = this.clock.tick(dt, this.director.currentMode === "solo")
-    const world = createWorldSnapshot(this.course, this.clock.worldTimeSec)
+    const world = createWorldSnapshot(this.course, this.clock.worldTimeSec, this.tiles)
     if (this.clock.phase === "countdown" || tick.started) this.ui.setCountdown(tick.label)
     if (tick.started) {
       this.audio.play("go")
@@ -291,6 +343,7 @@ export class Game {
     const manual = this.input.sample(this.orbit.yaw, locked)
     if (!locked || this.runner.autopilotActive) {
       const events = this.runner.step(world, this.clock.worldTimeSec, dt, manual)
+      this.animatePads(events)
       if (applyEvents(events, this.ports, true).finished && this.clock.phase === "racing")
         this.finishRace()
     }
@@ -304,9 +357,12 @@ export class Game {
     this.npcs.step(
       { world, timeSec: this.clock.worldTimeSec, dt, locked, raceMs: this.clock.raceMs },
       (npcEvents) => {
+        this.animatePads(npcEvents)
         applyEvents(npcEvents, this.ports, false)
       },
     )
+    if (this.clock.phase === "racing")
+      this.touchTiles(world, [this.runner.sim, ...this.npcs.sims()])
 
     runCrowdPass(this.runner.sim, this.npcs, this.remotes, this.ports)
   }
@@ -355,7 +411,7 @@ export class Game {
 
   private render(dt: number, nowMs: number): void {
     this.trackFrameRate(dt)
-    this.courseView.update(this.clock.worldTimeSec, this.reducedMotion)
+    this.courseView.update(this.clock.worldTimeSec, this.reducedMotion, this.tiles)
     this.runner.render(dt)
     this.npcs.render(dt)
     this.remotes.render(nowMs, dt)

@@ -146,5 +146,7 @@ function toSim(older: RemoteRunnerState, newer: RemoteRunnerState, alpha: number
     // from the network, never stepped, so it never accumulates one.
     lastContactId: null,
     contactLockout: 0,
+    surfaceFriction: 1,
+    launched: false,
   }
 }

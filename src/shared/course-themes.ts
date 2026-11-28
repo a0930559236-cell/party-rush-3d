@@ -16,6 +16,11 @@ export const COURSE_THEMES: readonly CourseTheme[] = [
     blurb: "入門關卡：旋轉橫桿、移動平台、彈力球",
     cardColors: ["#7FA8FF", "#FFE0C0"],
   },
+  {
+    courseId: "test-yard",
+    blurb: "開發用：擺錘、冰面、彈跳墊、消失地板",
+    cardColors: ["#2FD9B6", "#CFEFFF"],
+  },
 ]
 
 export function themeFor(courseId: string): CourseTheme | null {

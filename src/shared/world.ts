@@ -12,15 +12,30 @@
  */
 
 import { sphereVsBox, sphereVsSphere } from "./collision"
-import { bumperSphereAt, moverBoxAt, moverVelocityAt, sweeperArmAt } from "./obstacles"
+import { FALLING_TILE } from "./constants"
+import type { TileStateReader } from "./falling-tiles"
+import { NO_TILE_TOUCHES } from "./falling-tiles"
+import {
+  bumperSphereAt,
+  moverBoxAt,
+  moverVelocityAt,
+  pendulumAxis,
+  pendulumBobAt,
+  pendulumBobVelocityAt,
+  sweeperArmAt,
+} from "./obstacles"
 import type {
+  BouncePadSpec,
   BoxCollider,
   BumperSpec,
   Checkpoint,
   ContactImpulse,
   ContactResult,
   CourseDefinition,
+  FallingTileSpec,
   MoverSpec,
+  ObstacleId,
+  PendulumSpec,
   SphereCollider,
   SweeperSpec,
   Vec3,
@@ -36,6 +51,14 @@ const MAX_RESOLVE_ITERATIONS = 4
 type MoverEntry = { readonly spec: MoverSpec; readonly box: BoxCollider }
 type SweeperEntry = { readonly spec: SweeperSpec; readonly arm: BoxCollider }
 type BumperEntry = { readonly spec: BumperSpec; readonly sphere: SphereCollider }
+type PendulumEntry = {
+  readonly spec: PendulumSpec
+  readonly bob: SphereCollider
+  readonly velocity: Vec3
+}
+
+/** Pendulum hits throw at least this hard even when the ball is nearly still. */
+const PENDULUM_MIN_THROW = 0.45
 
 /** True when the (x, z) column lies inside a yaw-rotated box footprint. */
 function containsColumn(box: BoxCollider, x: number, z: number): boolean {
@@ -65,11 +88,19 @@ function highestSupport(
   return best
 }
 
-export function createWorldSnapshot(course: CourseDefinition, timeSec: number): WorldSnapshot {
+export function createWorldSnapshot(
+  course: CourseDefinition,
+  timeSec: number,
+  tiles: TileStateReader = NO_TILE_TOUCHES,
+): WorldSnapshot {
   const platformBoxes: readonly BoxCollider[] = course.platforms.map((p) => p.box)
+  const platformFriction: readonly number[] = course.platforms.map((p) => p.friction ?? 1)
   const movers: MoverEntry[] = []
   const sweepers: SweeperEntry[] = []
   const bumpers: BumperEntry[] = []
+  const pendulums: PendulumEntry[] = []
+  const pads: BouncePadSpec[] = []
+  const solidTiles: FallingTileSpec[] = []
   for (const obstacle of course.obstacles) {
     switch (obstacle.kind) {
       case "mover":
@@ -80,6 +111,19 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
         break
       case "bumper":
         bumpers.push({ spec: obstacle, sphere: bumperSphereAt(obstacle, timeSec) })
+        break
+      case "pendulum":
+        pendulums.push({
+          spec: obstacle,
+          bob: pendulumBobAt(obstacle, timeSec),
+          velocity: pendulumBobVelocityAt(obstacle, timeSec),
+        })
+        break
+      case "bouncePad":
+        pads.push(obstacle)
+        break
+      case "fallingTile":
+        if (tiles.viewAt(obstacle.id, timeSec).phase !== "gone") solidTiles.push(obstacle)
         break
       default:
         assertNever(obstacle, "createWorldSnapshot")
@@ -100,6 +144,7 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
     let vz = velocity.z
     let grounded = false
     let carry: Vec3 = ZERO_VEC3
+    let friction = 1
     // One wall-slide projection per collider per tick, in first-contact order.
     // Depenetration can touch the same collider on several iterations; applying
     // the projection every time bleeds the tangential component (a 45-degree
@@ -109,19 +154,70 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
     // One impulse per distinct obstacle, however many iterations touch it.
     const impulses = new Map<string, ContactImpulse>()
 
-    const depenetrateSolid = (key: string, box: BoxCollider, moverSpec: MoverSpec | null): void => {
+    /** Returns true when this solid is now the ground under the sphere. */
+    const depenetrateSolid = (
+      key: string,
+      box: BoxCollider,
+      moverSpec: MoverSpec | null,
+      grip = 1,
+    ): boolean => {
       const hit = sphereVsBox(vec3(px, py, pz), radius, box)
-      if (!hit.hit) return
+      if (!hit.hit) return false
       anyHit = true
       px += hit.normal.x * hit.depth
       py += hit.normal.y * hit.depth
       pz += hit.normal.z * hit.depth
       if (hit.normal.y >= GROUND_NORMAL_Y) {
         grounded = true
+        friction = grip
         if (moverSpec !== null) carry = moverVelocityAt(moverSpec, timeSec)
-      } else if (!wallNormals.has(key)) {
-        wallNormals.set(key, hit.normal)
+        return true
       }
+      if (!wallNormals.has(key)) wallNormals.set(key, hit.normal)
+      return false
+    }
+
+    // Bounce pads are solid; standing on one reports a launch.
+    const depenetratePad = (pad: BouncePadSpec): void => {
+      if (!depenetrateSolid(`b:${pad.id}`, pad.box, null)) return
+      if (impulses.has(pad.id)) return
+      const boost = Math.hypot(pad.boost.x, pad.boost.z)
+      impulses.set(pad.id, {
+        kind: "pad",
+        obstacle: pad.id,
+        direction: boost > 1e-9 ? vec3(pad.boost.x / boost, 0, pad.boost.z / boost) : ZERO_VEC3,
+        speed: boost,
+        lift: pad.launchSpeed,
+        point: vec3(px, pad.box.center.y + pad.box.halfExtents.y, pz),
+        depth: 0,
+      })
+    }
+
+    // Pendulum balls depenetrate and throw the runner along the swing.
+    const depenetratePendulum = (entry: PendulumEntry): void => {
+      const hit = sphereVsSphere(vec3(px, py, pz), radius, entry.bob.center, entry.bob.radius)
+      if (!hit.hit) return
+      anyHit = true
+      px += hit.normal.x * hit.depth
+      py += hit.normal.y * hit.depth
+      pz += hit.normal.z * hit.depth
+      if (impulses.has(entry.spec.id)) return
+      // Thrown the way the ball is travelling; near the top of the swing the
+      // ball barely moves, so fall back to the side of the ball we touched.
+      const axis = pendulumAxis(entry.spec)
+      const along = entry.velocity.x * axis.x + entry.velocity.z * axis.z
+      const sideOfBall = hit.normal.x * axis.x + hit.normal.z * axis.z
+      const sign = Math.abs(along) > 0.5 ? Math.sign(along) : sideOfBall >= 0 ? 1 : -1
+      const speedShare = Math.min(1, Math.abs(along) / 6)
+      impulses.set(entry.spec.id, {
+        kind: "pendulum",
+        obstacle: entry.spec.id,
+        direction: vec3(axis.x * sign, 0, axis.z * sign),
+        speed: entry.spec.knockbackSpeed * Math.max(PENDULUM_MIN_THROW, speedShare),
+        lift: entry.spec.knockbackLift,
+        point: hit.point,
+        depth: hit.depth,
+      })
     }
 
     // Sweeper arms depenetrate and report a tangential push direction.
@@ -201,11 +297,15 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
     let anyHit = false
     for (let iteration = 0; iteration < MAX_RESOLVE_ITERATIONS; iteration++) {
       anyHit = false
-      for (const [index, box] of platformBoxes.entries()) depenetrateSolid(`p:${index}`, box, null)
+      for (const [index, box] of platformBoxes.entries())
+        depenetrateSolid(`p:${index}`, box, null, platformFriction[index] ?? 1)
       for (const [index, entry] of movers.entries())
         depenetrateSolid(`m:${index}`, entry.box, entry.spec)
+      for (const tile of solidTiles) depenetrateSolid(`t:${tile.id}`, tile.box, null)
+      for (const pad of pads) depenetratePad(pad)
       for (const entry of sweepers) depenetrateSweeper(entry)
       for (const entry of bumpers) depenetrateBumper(entry)
+      for (const entry of pendulums) depenetratePendulum(entry)
       if (!anyHit) break
     }
 
@@ -226,6 +326,7 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
       velocity: vec3(vx, vy, vz),
       grounded,
       carry,
+      friction: grounded ? friction : 1,
       impulses: [...impulses.values()],
     }
   }
@@ -244,8 +345,32 @@ export function createWorldSnapshot(course: CourseDefinition, timeSec: number): 
 
   const hasFallen = (position: Vec3): boolean => position.y < course.killY
 
+  const supportBoxes: readonly BoxCollider[] = [
+    ...platformBoxes,
+    ...movers.map((entry) => entry.box),
+    ...pads.map((pad) => pad.box),
+    ...solidTiles.map((tile) => tile.box),
+  ]
   const supportHeightAt = (x: number, z: number, fromY: number): number | null =>
-    highestSupport([...platformBoxes, ...movers.map((entry) => entry.box)], x, z, fromY)
+    highestSupport(supportBoxes, x, z, fromY)
 
-  return { timeSec, resolve, checkpointAt, isFinished, hasFallen, supportHeightAt }
+  const fallingTileUnder = (position: Vec3, radius: number): ObstacleId | null => {
+    const feet = position.y - radius
+    for (const tile of solidTiles) {
+      const top = tile.box.center.y + tile.box.halfExtents.y
+      if (Math.abs(feet - top) > FALLING_TILE.standTolerance) continue
+      if (containsColumn(tile.box, position.x, position.z)) return tile.id
+    }
+    return null
+  }
+
+  return {
+    timeSec,
+    resolve,
+    checkpointAt,
+    isFinished,
+    hasFallen,
+    supportHeightAt,
+    fallingTileUnder,
+  }
 }

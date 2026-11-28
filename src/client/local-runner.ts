@@ -25,7 +25,7 @@ const AUTOPILOT_SEED = 7
 export class LocalRunner {
   readonly sim: RunnerSim
   private readonly scene: THREE.Scene
-  private readonly course: CourseDefinition
+  private course: CourseDefinition
   private view: RunnerView
   private pilot: NpcRacer | null = null
 
@@ -43,6 +43,12 @@ export class LocalRunner {
 
   setAutopilot(enabled: boolean): void {
     this.pilot = enabled ? (createNpcRacers(this.course, AUTOPILOT_SEED, 1)[0] ?? null) : null
+  }
+
+  /** Move to another course; the next reset() places the runner at its start. */
+  setCourse(course: CourseDefinition): void {
+    this.course = course
+    if (this.pilot !== null) this.setAutopilot(true)
   }
 
   setColor(color: string): void {
@@ -63,6 +69,8 @@ export class LocalRunner {
   reset(checkpoint: CheckpointIndex): void {
     respawnRunner(this.sim, this.course.spawn)
     this.sim.checkpoint = checkpoint
+    // A fresh race needs a fresh autopilot route (waypoint progress starts over).
+    if (this.pilot !== null) this.setAutopilot(true)
   }
 
   respawn(): void {

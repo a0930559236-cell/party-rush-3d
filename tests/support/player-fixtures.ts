@@ -77,10 +77,18 @@ export const makeStubWorld = (options: StubWorldOptions = {}): WorldSnapshot => 
           velocity: vec3(velocity.x, 0, velocity.z),
           grounded: true,
           carry,
+          friction: 1,
           impulses,
         }
       }
-      return { position: desired, velocity, grounded: false, carry: vec3(0, 0, 0), impulses }
+      return {
+        position: desired,
+        velocity,
+        grounded: false,
+        carry: vec3(0, 0, 0),
+        friction: 1,
+        impulses,
+      }
     },
     checkpointAt(position: Vec3): Checkpoint | null {
       return options.checkpointWhen?.(position) ?? null
@@ -91,6 +99,7 @@ export const makeStubWorld = (options: StubWorldOptions = {}): WorldSnapshot => 
     hasFallen(position: Vec3): boolean {
       return position.y < killY
     },
+    fallingTileUnder: () => null,
     supportHeightAt(): number | null {
       return 0
     },

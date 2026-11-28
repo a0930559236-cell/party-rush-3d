@@ -4,7 +4,17 @@
  */
 
 import { PALETTE } from "./course-palette"
-import type { BoxCollider, BumperSpec, Platform, PlatformKind, SweeperSpec, Vec3 } from "./types"
+import type {
+  BouncePadSpec,
+  BoxCollider,
+  BumperSpec,
+  FallingTileSpec,
+  PendulumSpec,
+  Platform,
+  PlatformKind,
+  SweeperSpec,
+  Vec3,
+} from "./types"
 import { asObstacleId } from "./types"
 
 /** Deck slabs are 0.7 m thick with their top face at y = `top`. */
@@ -82,3 +92,124 @@ export const checkpointBox = (
     { x: (x0 + x1) / 2, y: top + 1.4, z: (z0 + z1) / 2 },
     { x: (x1 - x0) / 2, y: 1.8, z: (z1 - z0) / 2 },
   )
+
+/** Slippery deck: same as `deck`, with low grip. */
+export function iceDeck(
+  id: string,
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  top = 0,
+  friction = 0.15,
+): Platform {
+  return { ...deck(id, "path", PALETTE.ice, x0, x1, z0, z1, top), friction }
+}
+
+/**
+ * Pendulum hammer hanging over (x, z) and swinging across the lane (along X
+ * by default). The ball's lowest point sits just above a deck at `top`, so a
+ * runner cannot jump over it — you time your run instead.
+ */
+export const pendulum = (
+  id: string,
+  x: number,
+  z: number,
+  options: {
+    readonly top?: number
+    readonly length?: number
+    readonly bobRadius?: number
+    readonly amplitudeDeg?: number
+    readonly periodSec?: number
+    readonly phaseSec?: number
+    readonly swingYaw?: number
+  } = {},
+): PendulumSpec => {
+  const top = options.top ?? 0
+  const length = options.length ?? 5.4
+  const bobRadius = options.bobRadius ?? 1
+  return {
+    kind: "pendulum",
+    id: asObstacleId(id),
+    pivot: { x, y: top + 0.05 + bobRadius + length, z },
+    length,
+    bobRadius,
+    swingYaw: options.swingYaw ?? 0,
+    amplitudeDeg: options.amplitudeDeg ?? 58,
+    periodSec: options.periodSec ?? 3.2,
+    phaseSec: options.phaseSec ?? 0,
+    knockbackSpeed: 11,
+    knockbackLift: 5.2,
+    color: PALETTE.pendulum,
+  }
+}
+
+/**
+ * Bounce pad covering [x0,x1] x [z0,z1]. Its surface sits only 6 cm above the
+ * deck at `top`: anything taller is a wall the runner snags on, not a pad.
+ */
+export const bouncePad = (
+  id: string,
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  options: { readonly top?: number; readonly launchSpeed?: number; readonly boost?: Vec3 } = {},
+): BouncePadSpec => {
+  const top = options.top ?? 0
+  const halfHeight = 0.15
+  const lip = 0.06
+  return {
+    kind: "bouncePad",
+    id: asObstacleId(id),
+    box: box(
+      { x: (x0 + x1) / 2, y: top + lip - halfHeight, z: (z0 + z1) / 2 },
+      { x: (x1 - x0) / 2, y: halfHeight, z: (z1 - z0) / 2 },
+    ),
+    launchSpeed: options.launchSpeed ?? 15,
+    boost: options.boost ?? { x: 0, y: 0, z: 4.5 },
+    color: PALETTE.pad,
+  }
+}
+
+/**
+ * A grid of falling tiles filling [x0,x1] x [z0,z1] with `size`-metre squares,
+ * their tops at `top`. Ids are `${prefix}-${row}-${column}`.
+ */
+export function tileGrid(
+  prefix: string,
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  options: {
+    readonly size?: number
+    readonly top?: number
+    readonly colors?: readonly string[]
+  } = {},
+): FallingTileSpec[] {
+  const size = options.size ?? 1.5
+  const top = options.top ?? 0
+  const colors = options.colors ?? [PALETTE.tile, PALETTE.tileAlt]
+  const columns = Math.round((x1 - x0) / size)
+  const rows = Math.round((z1 - z0) / size)
+  const tiles: FallingTileSpec[] = []
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      tiles.push({
+        kind: "fallingTile",
+        id: asObstacleId(`${prefix}-${row}-${column}`),
+        box: box(
+          {
+            x: x0 + (column + 0.5) * size,
+            y: top - DECK_HALF_THICKNESS,
+            z: z0 + (row + 0.5) * size,
+          },
+          { x: size / 2, y: DECK_HALF_THICKNESS, z: size / 2 },
+        ),
+        color: colors[(row + column) % colors.length] ?? PALETTE.tile,
+      })
+    }
+  }
+  return tiles
+}
