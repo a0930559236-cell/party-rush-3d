@@ -135,6 +135,8 @@ export class Ui {
   private readonly handlers: UiHandlers
   private colorIndex: number
   private hintTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  /** The template opens on the start screen. */
+  private screen: Screen | null = "start"
   private toastTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private bannerTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private courseMode: CourseMode = "race"
@@ -571,15 +573,14 @@ export class Ui {
     this.announce(message)
   }
 
+  /** Read every frame (pointer lock, wake lock, touch), so it is tracked rather than queried. */
   get currentScreen(): Screen | null {
-    for (const name of SCREENS) {
-      if (!query<HTMLElement>(this.root, `[data-screen="${name}"]`).hidden) return name
-    }
-    return null
+    return this.screen
   }
 
   /** null hides every screen (the podium ceremony plays on a bare canvas). */
   show(screen: Screen | null): void {
+    this.screen = screen
     for (const name of SCREENS) {
       const section = query<HTMLElement>(this.root, `[data-screen="${name}"]`)
       section.hidden = name !== screen

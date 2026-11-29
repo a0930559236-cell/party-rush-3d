@@ -1,5 +1,32 @@
 /* P6: mouse-look hint, phone touch controls, portrait hint. */
 
+/* Phones: no pull-to-refresh or rubber-banding mid-race, no double-tap zoom on
+   buttons, no long-press text selection on the game (inputs still work). */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+#app {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app input {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+button,
+.course-card,
+.mode-card,
+.chip,
+.tab {
+  touch-action: manipulation;
+}
+
 .lock-hint {
   position: absolute;
   left: 50%;

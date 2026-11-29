@@ -64,6 +64,7 @@ import {
   isSoftwareRendererName,
   lowerQuality,
   QUALITY_PRESETS,
+  RENDER_SCALES,
   rendererName,
 } from "./quality"
 import { RaceClock } from "./race-clock"
@@ -74,7 +75,7 @@ import { applyEvents } from "./race-feedback"
 import { localFinisherId, placementLabel, rankFinishers } from "./race-results"
 import { RemoteRunners } from "./remote-runners"
 import type { SceneKit } from "./scene-kit"
-import { createSceneKit } from "./scene-kit"
+import { chooseAntialias, createSceneKit } from "./scene-kit"
 import { multiplayerEnabled } from "./server-config"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
@@ -83,6 +84,7 @@ import { SurvivalRun } from "./survival-run"
 import { TouchControls } from "./touch-controls"
 import type { RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
+import { ScreenWakeLock } from "./wake-lock"
 
 /** The benchmark measures the full field the plan targets: you plus 7. */
 const BENCH_NPC_COUNT = 7
@@ -93,6 +95,28 @@ const SOLO_RIVALS = 7
 const ROUND_SCREEN_DELAY_MS = 1900
 /** Esc may arrive twice (keydown and the lost pointer lock); count it once. */
 const ESCAPE_DEDUPE_MS = 500
+/**
+ * A tap that starts a race on a phone also goes full screen and turns
+ * landscape where the browser allows it (Android Chrome; iPhone Safari has
+ * neither, and the call is skipped). Full screen hides the address bar and
+ * stops edge swipes from navigating away mid-race.
+ */
+function enterPhoneFullscreen(): void {
+  const root = document.documentElement
+  if (document.fullscreenElement !== null || typeof root.requestFullscreen !== "function") return
+  root
+    .requestFullscreen({ navigationUI: "hide" })
+    .then(() => {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (orientation: string) => Promise<void>
+      }
+      return orientation.lock?.("landscape")
+    })
+    .catch(() => undefined)
+}
+
+/** Phones draw at most this often (see FrameLoop). */
+const PHONE_MAX_FPS = 60
 /** After the player crosses the line, watch the others after this long. */
 const WATCH_OTHERS_AFTER_MS = 2200
 /** A spectator camera re-picks the leader at most this often. */
@@ -145,6 +169,9 @@ export class Game {
   private paused = false
   /** Set when the game itself releases the pointer lock, so the change is not read as Esc. */
   private releasingLock = false
+  /** Index into RENDER_SCALES: how far below the low preset a slow phone has gone. */
+  private renderScaleStep = 0
+  private readonly wakeLock = new ScreenWakeLock()
   private touch!: TouchControls
   /** When Esc last reached us (keydown or a lost pointer lock), to count one press once. */
   private lastEscapeMs = Number.NEGATIVE_INFINITY
@@ -236,6 +263,7 @@ export class Game {
         },
         onQualityChange: (level) => {
           this.updateSettings({ quality: level })
+          this.renderScaleStep = 0
           this.setQuality(level ?? defaultQuality(this.coarsePointer))
         },
         onShowFpsChange: (show) => {
@@ -261,7 +289,20 @@ export class Game {
     )
     this.audio.setMuted(this.settings.muted)
 
-    this.kit = createSceneKit(this.ui.canvas)
+    this.kit = createSceneKit(
+      this.ui.canvas,
+      chooseAntialias(globalThis.location.search, this.coarsePointer),
+    )
+    // Phones reclaim the GPU under memory pressure or after a long time in
+    // the background; say so plainly instead of leaving a frozen picture.
+    this.ui.canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault()
+      this.loop.stop()
+      this.wakeLock.want(false)
+      this.ui.showError(
+        "手機收回了遊戲的繪圖資源（常見於切換 App 太久或記憶體不足）。按「重新載入」就能繼續，造型和紀錄都還在。",
+      )
+    })
     this.camera = new CameraRig(this.kit.camera)
     const theme = themeOrDefault(this.course.id)
     this.courseView = new CourseView(this.course, theme)
@@ -293,7 +334,7 @@ export class Game {
       },
     })
     this.kit.scene.add(this.courseView.group, this.effects.group)
-    applyQuality(this.kit, this.quality)
+    applyQuality(this.kit, this.quality, this.renderScale)
     this.ambient.setQuality(this.quality, this.kit.renderer.getPixelRatio())
     this.checkRenderer()
     void this.warmUp()
@@ -350,7 +391,9 @@ export class Game {
     this.loop = new FrameLoop(
       (dt) => this.stepSimulation(dt),
       (dt, nowMs) => this.render(dt, nowMs),
+      this.coarsePointer ? PHONE_MAX_FPS : null,
     )
+    document.addEventListener("visibilitychange", this.onVisibilityChange)
     this.loop.start()
     if (benchRequested(globalThis.location.search)) void this.startBench()
   }
@@ -437,7 +480,7 @@ export class Game {
     this.ambient = new Ambient(theme.ambient)
     this.ambient.setQuality(this.quality, this.kit.renderer.getPixelRatio())
     if (this.ambient.points !== null) this.kit.scene.add(this.ambient.points)
-    applyQuality(this.kit, this.quality)
+    applyQuality(this.kit, this.quality, this.renderScale)
     this.npcs.setCourse(next)
     this.runner.setCourse(next)
     this.camera.snapTo(next.spawn, next.spawnYaw)
@@ -466,7 +509,7 @@ export class Game {
 
   private setQuality(level: QualityLevel): void {
     this.quality = level
-    applyQuality(this.kit, level)
+    applyQuality(this.kit, level, this.renderScale)
     this.ambient.setQuality(level, this.kit.renderer.getPixelRatio())
     this.fpsMeter.resetStreak()
     void this.warmUp()
@@ -936,6 +979,12 @@ export class Game {
       this.resume()
       return
     }
+    this.pauseRace()
+  }
+
+  /** Pauses a running solo race (no-op otherwise: menus, results, party races). */
+  private pauseRace(): void {
+    if (this.paused) return
     const phase = this.clock.phase
     const running = phase === "countdown" || phase === "racing"
     if (!running || this.director.currentMode !== "solo" || this.ui.currentScreen !== "hud") return
@@ -956,6 +1005,7 @@ export class Game {
 
   private readonly onClick = (): void => {
     if (this.wantsPointerLock()) this.input.requestPointerLock()
+    if (this.touch.active && this.ui.currentScreen === "hud") enterPhoneFullscreen()
   }
 
   private readonly onPointerLockChange = (): void => {
@@ -973,6 +1023,12 @@ export class Game {
       this.input.exitPointerLock()
     }
     this.ui.setLockHint(wanted && !this.input.pointerLocked)
+    const phase = this.clock.phase
+    this.wakeLock.want(
+      !this.paused &&
+        this.ui.currentScreen === "hud" &&
+        (phase === "countdown" || phase === "racing"),
+    )
     // A thumb still on the stick when a menu opens must not keep running.
     if (this.touch.active && (this.paused || this.ui.currentScreen !== "hud")) this.touch.release()
   }
@@ -1121,6 +1177,15 @@ export class Game {
     })
   }
 
+  private get renderScale(): number {
+    return RENDER_SCALES[this.renderScaleStep] ?? 1
+  }
+
+  /** A phone call, a notification, switching apps: a solo race waits on the pause screen. */
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden) this.pauseRace()
+  }
+
   private trackFrameRate(dt: number): void {
     const racing = this.clock.phase === "racing" && !this.paused
     const autoQuality = this.settings.quality === null
@@ -1129,6 +1194,11 @@ export class Game {
       if (next !== null) {
         this.setQuality(next)
         this.ui.toast(`畫面較卡，畫質已自動調為「${QUALITY_PRESETS[next].label}」`)
+      } else if (this.renderScaleStep < RENDER_SCALES.length - 1) {
+        // Already on low: draw fewer pixels rather than let a weak phone stutter.
+        this.renderScaleStep += 1
+        this.setQuality(this.quality)
+        this.ui.toast("畫面較卡，已自動降低解析度")
       }
     }
     const show = this.fpsFromUrl || this.settings.showFps
@@ -1203,6 +1273,8 @@ export class Game {
     this.loop.stop()
     globalThis.removeEventListener("keydown", this.onKeyDown)
     document.removeEventListener("click", this.onClick)
+    document.removeEventListener("visibilitychange", this.onVisibilityChange)
+    this.wakeLock.want(false)
     document.removeEventListener("pointerlockchange", this.onPointerLockChange)
     this.input.exitPointerLock()
     this.input.detach(this.ui.canvas)

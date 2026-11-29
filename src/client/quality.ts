@@ -18,12 +18,20 @@ export type QualityPreset = {
   readonly shadowMapSize: number
   /** Glossy clearcoat layer on the vinyl materials. */
   readonly clearcoat: boolean
+  /** Studio reflection map (scene.environment); off lifts the fill light instead. */
+  readonly reflections: boolean
 }
 
 export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
-  high: { label: "高", pixelRatioCap: 2, shadowMapSize: 2048, clearcoat: true },
-  medium: { label: "中", pixelRatioCap: 1.5, shadowMapSize: 1024, clearcoat: true },
-  low: { label: "低", pixelRatioCap: 1, shadowMapSize: 0, clearcoat: false },
+  high: { label: "高", pixelRatioCap: 2, shadowMapSize: 2048, clearcoat: true, reflections: true },
+  medium: {
+    label: "中",
+    pixelRatioCap: 1.5,
+    shadowMapSize: 1024,
+    clearcoat: true,
+    reflections: true,
+  },
+  low: { label: "低", pixelRatioCap: 1, shadowMapSize: 0, clearcoat: false, reflections: false },
 }
 
 /** One step down, or null when already at the bottom. */
@@ -40,9 +48,16 @@ export function defaultQuality(coarsePointer: boolean): QualityLevel {
 
 const CLEARCOAT_KEY = "partyRushClearcoat"
 
-export function applyQuality(kit: SceneKit, level: QualityLevel): void {
+/**
+ * Below the low preset: when even low stays slow (a weak phone), the game
+ * renders fewer pixels, one step at a time, down to this fraction.
+ */
+export const RENDER_SCALES = [1, 0.85, 0.7] as const
+
+export function applyQuality(kit: SceneKit, level: QualityLevel, renderScale = 1): void {
   const preset = QUALITY_PRESETS[level]
-  kit.setPixelRatioCap(preset.pixelRatioCap)
+  kit.setPixelRatioCap(preset.pixelRatioCap * renderScale)
+  kit.setReflections(preset.reflections)
 
   const shadows = preset.shadowMapSize > 0
   kit.renderer.shadowMap.enabled = shadows

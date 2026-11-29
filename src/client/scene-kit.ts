@@ -160,6 +160,12 @@ export type SceneKit = {
    * recompile every material.
    */
   setFillBoost(factor: number): void
+  /**
+   * Studio reflections on or off (quality presets). Off skips the reflection
+   * map entirely, the costliest part of every pixel on a phone or a CPU
+   * renderer, and lifts the fill light so the plastic does not go dull.
+   */
+  setReflections(on: boolean): void
   /** Caps devicePixelRatio (quality presets) and re-applies the size. */
   setPixelRatioCap(cap: number): void
   resize(): void
@@ -171,12 +177,30 @@ export type SceneKit = {
 export const antialiasFromUrl = (search: string): boolean =>
   new URLSearchParams(search).get("aa") !== "0"
 
-export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
+/**
+ * Antialiasing for the game: off on touch screens (phones pay for it in
+ * memory and heat, and their dense screens hide the jaggies), on elsewhere.
+ * `?aa=0` / `?aa=1` override either way.
+ */
+export const chooseAntialias = (search: string, coarsePointer: boolean): boolean => {
+  const value = new URLSearchParams(search).get("aa")
+  if (value === "0") return false
+  if (value === "1") return true
+  return !coarsePointer
+}
+
+/** Fill light added when reflections are off (tuned on 晨光樂園 against the reflective look). */
+const REFLECTION_FREE_FILL = 1.9
+
+export function createSceneKit(
+  canvas: HTMLCanvasElement,
+  antialias = antialiasFromUrl(globalThis.location.search),
+): SceneKit {
   let renderer: THREE.WebGLRenderer
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: antialiasFromUrl(globalThis.location.search),
+      antialias,
       powerPreference: "high-performance",
     })
   } catch (error) {
@@ -207,7 +231,23 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
   // theme so night gloss reflects neon, not a sunny studio.
   const pmrem = new THREE.PMREMGenerator(renderer)
   let environment: THREE.WebGLRenderTarget | null = null
+  let environmentTheme: CourseTheme | null = null
+  let reflections = true
+  let fillBoost = 1
   const buildEnvironment = (theme: CourseTheme): void => {
+    if (!reflections) {
+      // Free the map too: a phone has little GPU memory to spare.
+      scene.environment = null
+      environment?.dispose()
+      environment = null
+      environmentTheme = null
+      return
+    }
+    if (environment !== null && environmentTheme === theme) {
+      scene.environment = environment.texture
+      return
+    }
+    environmentTheme = theme
     const studio = createStudioEnvironment(theme)
     const next = pmrem.fromScene(studio, 0.04)
     environment?.dispose()
@@ -252,6 +292,11 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
   const bounce = new THREE.HemisphereLight(0xbfd8ff, 0xffd9b8, 0.25)
   scene.add(bounce)
   let currentTheme = SUNRISE_THEME
+  const applyFill = (): void => {
+    bounce.intensity =
+      currentTheme.fill.intensity * fillBoost + (reflections ? 0 : REFLECTION_FREE_FILL)
+    sun.intensity = currentTheme.sun.intensity * Math.max(1, fillBoost * 0.6)
+  }
 
   // QA inspection surface: automated checks read renderer.info and shadow state.
   Object.defineProperty(globalThis, "wobbleScene", {
@@ -278,13 +323,19 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
       sun.intensity = theme.sun.intensity
       bounce.color.set(theme.fill.sky)
       bounce.groundColor.set(theme.fill.ground)
-      bounce.intensity = theme.fill.intensity
       renderer.toneMappingExposure = theme.exposure
+      applyFill()
       buildEnvironment(theme)
     },
     setFillBoost(factor) {
-      bounce.intensity = currentTheme.fill.intensity * factor
-      sun.intensity = currentTheme.sun.intensity * Math.max(1, factor * 0.6)
+      fillBoost = factor
+      applyFill()
+    },
+    setReflections(on) {
+      if (on === reflections) return
+      reflections = on
+      applyFill()
+      buildEnvironment(currentTheme)
     },
     setPixelRatioCap(cap) {
       pixelRatioCap = cap

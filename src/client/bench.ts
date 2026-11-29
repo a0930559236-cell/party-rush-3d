@@ -127,15 +127,15 @@ const median = (values: readonly number[]): number => {
 class SurfaceSwap {
   private readonly originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
   private readonly cheap = new Map<THREE.Material, THREE.MeshLambertMaterial>()
-  private readonly environment: THREE.Texture | null
-
-  constructor(private readonly scene: THREE.Scene) {
-    this.environment = scene.environment
-  }
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly kit: SceneKit,
+  ) {}
 
   apply(mode: Surfaces): void {
     this.restore()
-    this.scene.environment = mode === "none" ? null : this.environment
+    // The variant decides reflections, whatever the base preset says.
+    this.kit.setReflections(mode !== "none")
     if (mode !== "simple-large") return
     const box = new THREE.Box3()
     const size = new THREE.Vector3()
@@ -294,7 +294,7 @@ export async function runBench(host: BenchHost, gpuName: string): Promise<void> 
     course.spawn,
     ...course.checkpoints.slice(1, 3).map((checkpoint) => checkpoint.respawn),
   ]
-  const swap = new SurfaceSwap(host.kit.scene)
+  const swap = new SurfaceSwap(host.kit.scene, host.kit)
   const result: Record<string, readonly number[]> = {}
   for (const [index, variant] of VARIANTS.entries()) {
     status(
