@@ -2,7 +2,7 @@
  * Time-trial medals (規劃書 5.3, F-08).
  *
  * Targets come from the computer racers' measured times (docs/開發紀錄.md, P3
- * and P4): silver sits between a normal and a hard racer, bronze is generous
+ * and P4): silver is about what a hard racer runs, bronze is generous
  * enough that a first-time player usually gets it. Gold (16 s) was set by the
  * player after trying the courses (11/29): faster than any computer racer.
  * `bun scripts/qa/solo-times.ts` re-measures them after a course changes.
@@ -21,9 +21,9 @@ export type MedalTargets = Readonly<Record<Medal, number>>
 
 /** Milliseconds, per course id. */
 export const MEDAL_TARGETS: Readonly<Record<string, MedalTargets>> = {
-  "sunrise-scramble": { gold: 16_000, silver: 25_500, bronze: 32_000 },
-  "frost-peaks": { gold: 16_000, silver: 24_500, bronze: 30_000 },
-  "neon-city": { gold: 16_000, silver: 25_000, bronze: 33_000 },
+  "sunrise-scramble": { gold: 16_000, silver: 21_500, bronze: 32_000 },
+  "frost-peaks": { gold: 16_000, silver: 21_500, bronze: 30_000 },
+  "neon-city": { gold: 16_000, silver: 21_000, bronze: 33_000 },
 }
 
 export const targetsFor = (courseId: string): MedalTargets | null => MEDAL_TARGETS[courseId] ?? null
