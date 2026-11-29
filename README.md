@@ -4,6 +4,8 @@ Vibe Coding 期末專題：3D 派對障礙闖關遊戲。以 [code-yeongyu/wobbl
 
 - 遊戲網址（GitHub Pages）：https://a0930559236-cell.github.io/party-rush-3d/
 - 多人連線（Cloudflare Workers）由組員負責，程式在 `src/server/` 等處保留。
+- 現場試玩投影頁：網址加 `?share=1` 直接開啟大型 QR code。
+- 使用的第三方套件：Three.js（MIT）、[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)（MIT，QR code 投影頁）；字型 Baloo 2（OFL）、jf open 粉圓（OFL），見 `scripts/fonts/README.md`。
 
 以下為原專案的說明。
 

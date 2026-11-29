@@ -80,6 +80,7 @@ import type { Profile, QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import type { RoundSummary } from "./survival-run"
 import { SurvivalRun } from "./survival-run"
+import { TouchControls } from "./touch-controls"
 import type { RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
 
@@ -90,6 +91,8 @@ const PARTY_NPC_COUNT = 2
 const SOLO_RIVALS = 7
 /** The full-screen word stays up this long before the round table appears. */
 const ROUND_SCREEN_DELAY_MS = 1900
+/** Esc may arrive twice (keydown and the lost pointer lock); count it once. */
+const ESCAPE_DEDUPE_MS = 500
 /** After the player crosses the line, watch the others after this long. */
 const WATCH_OTHERS_AFTER_MS = 2200
 /** A spectator camera re-picks the leader at most this often. */
@@ -140,6 +143,11 @@ export class Game {
   /** The preset in effect (an explicit choice, or the automatic one). */
   private quality: QualityLevel
   private paused = false
+  /** Set when the game itself releases the pointer lock, so the change is not read as Esc. */
+  private releasingLock = false
+  private touch!: TouchControls
+  /** When Esc last reached us (keydown or a lost pointer lock), to count one press once. */
+  private lastEscapeMs = Number.NEGATIVE_INFINITY
   /**
    * Shader warm-up in flight. Compiling on first use stalls a frame for tens to
    * hundreds of ms per program on Windows (ANGLE → D3D), which reads as a
@@ -297,7 +305,17 @@ export class Game {
       this.intro?.skip()
       this.podium?.skip()
     })
+    // Any click that leaves the player racing (a start button, 繼續, the
+    // canvas itself) is the user gesture the pointer lock needs.
+    this.touch = new TouchControls(this.ui.rootElement, this.ui.touchLayer, this.input, {
+      onPause: () => this.escape(),
+      onTap: () => this.intro?.skip(),
+    })
+    document.addEventListener("click", this.onClick)
+    document.addEventListener("pointerlockchange", this.onPointerLockChange)
     this.ui.show("start")
+    // ?share=1 opens straight on the projection page (for the projector).
+    if (new URLSearchParams(globalThis.location.search).has("share")) this.ui.showShare()
     this.refreshCourseBadges()
     this.camera.snapTo(this.course.spawn, this.course.spawnYaw)
     installDebugApi({
@@ -883,6 +901,24 @@ export class Game {
 
   /** Esc pauses a solo race and resumes it again. Party races cannot pause. */
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code === "Escape") {
+      if (!event.repeat) this.escape()
+      return
+    }
+    // Any other key skips the course fly-over or the ceremony.
+    this.intro?.skip()
+    if (this.podium !== null && !this.podium.finished) this.podium.skip()
+  }
+
+  /**
+   * One Esc press. With the pointer locked the browser spends Esc on
+   * releasing the lock and may or may not pass the key on, so both paths end
+   * here and a second report of the same press within half a second is dropped.
+   */
+  private escape(): void {
+    const now = performance.now()
+    if (now - this.lastEscapeMs < ESCAPE_DEDUPE_MS) return
+    this.lastEscapeMs = now
     if (this.intro !== null) {
       this.intro.skip()
       return
@@ -891,7 +927,10 @@ export class Game {
       this.podium.skip()
       return
     }
-    if (event.code !== "Escape" || event.repeat) return
+    if (this.ui.currentScreen === "share") {
+      this.ui.show("start")
+      return
+    }
     if (this.tournamentEscape()) return
     if (this.paused) {
       this.resume()
@@ -903,6 +942,39 @@ export class Game {
     this.paused = true
     this.audio.stopMusic()
     this.ui.show("pause")
+  }
+
+  // ---- mouse look (pointer lock) --------------------------------------------------
+
+  /** The mouse steers the camera (cursor hidden) only while racing on the HUD. */
+  private wantsPointerLock(): boolean {
+    if (this.coarsePointer || this.touch.active) return false
+    if (this.paused || this.ui.currentScreen !== "hud") return false
+    const phase = this.clock.phase
+    return phase === "countdown" || phase === "racing"
+  }
+
+  private readonly onClick = (): void => {
+    if (this.wantsPointerLock()) this.input.requestPointerLock()
+  }
+
+  private readonly onPointerLockChange = (): void => {
+    const released = this.releasingLock
+    this.releasingLock = false
+    // Losing the lock mid-race without the game asking means the player hit Esc.
+    if (!this.input.pointerLocked && !released && this.wantsPointerLock()) this.escape()
+  }
+
+  /** Every frame: let go of the mouse as soon as a menu or results panel is up. */
+  private syncPointerLock(): void {
+    const wanted = this.wantsPointerLock()
+    if (!wanted && this.input.pointerLocked) {
+      this.releasingLock = true
+      this.input.exitPointerLock()
+    }
+    this.ui.setLockHint(wanted && !this.input.pointerLocked)
+    // A thumb still on the stick when a menu opens must not keep running.
+    if (this.touch.active && (this.paused || this.ui.currentScreen !== "hud")) this.touch.release()
   }
 
   /**
@@ -944,6 +1016,7 @@ export class Game {
     const world = createWorldSnapshot(this.course, this.clock.worldTimeSec, this.tiles)
     if (this.clock.phase === "countdown" || tick.started) this.ui.setCountdown(tick.label)
     if (tick.started) {
+      this.ui.resetControlsHint(5000)
       this.audio.play("go")
       globalThis.setTimeout(() => this.ui.setCountdown(null), 450)
     }
@@ -1067,6 +1140,7 @@ export class Game {
 
   private render(dt: number, nowMs: number): void {
     this.trackFrameRate(dt)
+    this.syncPointerLock()
     this.courseView.update(this.clock.worldTimeSec, this.reducedMotion, this.tiles)
     this.ambient.update(nowMs / 1000, this.kit.camera.position, this.reducedMotion)
     this.runner.render(dt)
@@ -1128,6 +1202,9 @@ export class Game {
     this.clearRoundTimer()
     this.loop.stop()
     globalThis.removeEventListener("keydown", this.onKeyDown)
+    document.removeEventListener("click", this.onClick)
+    document.removeEventListener("pointerlockchange", this.onPointerLockChange)
+    this.input.exitPointerLock()
     this.input.detach(this.ui.canvas)
     this.party.close()
     this.audio.dispose()

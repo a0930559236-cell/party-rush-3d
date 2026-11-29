@@ -12,6 +12,7 @@ import type { RivalStrength } from "../shared/npc"
 import { RIVAL_STRENGTHS } from "../shared/npc"
 import type { RoomPhase, RoomSnapshot } from "../shared/room"
 import { OutfitPreview } from "./outfit-preview"
+import { displayUrl, qrSvg, shareUrl } from "./share-screen"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import type { Screen } from "./ui-template"
 import { escapeHtml, formatTime, query, SCREENS, TEMPLATE } from "./ui-template"
@@ -321,6 +322,12 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#records-back").addEventListener("click", () =>
       this.show("start"),
     )
+    query<HTMLButtonElement>(this.root, "#open-share").addEventListener("click", () =>
+      this.showShare(),
+    )
+    query<HTMLButtonElement>(this.root, "#share-back").addEventListener("click", () =>
+      this.show("start"),
+    )
     const clear = query<HTMLButtonElement>(this.root, "#clear-records")
     clear.addEventListener("click", () => {
       // Two presses: the first only arms the button.
@@ -520,6 +527,33 @@ export class Ui {
   }
 
   /** null hides the counter. */
+  /** The projection page: the QR code is drawn the first time it opens. */
+  showShare(): void {
+    const holder = query<HTMLElement>(this.root, "#share-code")
+    if (holder.childElementCount === 0) {
+      const url = shareUrl(globalThis.location)
+      holder.append(qrSvg(url))
+      query<HTMLElement>(this.root, "#share-url").textContent = displayUrl(url)
+    }
+    this.show("share")
+  }
+
+  /** "Click to steer with the mouse", while racing without the pointer lock. */
+  setLockHint(visible: boolean): void {
+    const element = query<HTMLElement>(this.root, "#lock-hint")
+    if (element.hidden === !visible) return
+    element.hidden = !visible
+  }
+
+  /** The HUD's touch layer (touch-controls.ts wires it). */
+  get touchLayer(): HTMLElement {
+    return query<HTMLElement>(this.root, "#touch")
+  }
+
+  get rootElement(): HTMLElement {
+    return this.root
+  }
+
   setFps(text: string | null): void {
     const element = query<HTMLElement>(this.root, "#fps")
     element.hidden = text === null
@@ -555,11 +589,21 @@ export class Ui {
   }
 
   /** The HUD and the countdown overlay live together; the countdown can be shown over it. */
-  private resetControlsHint(): void {
+  /**
+   * Shows the controls hint (and the touch help) again, fading it out
+   * `fadeMs` later. Called when the HUD opens and again on GO, so the hint is
+   * still up for the first seconds of racing after a long course fly-over.
+   */
+  resetControlsHint(fadeMs = 6000): void {
     const hint = query<HTMLElement>(this.root, "#controls-hint")
+    const touch = query<HTMLElement>(this.root, "#touch")
     hint.classList.remove("controls-hint--faded")
+    touch.classList.remove("touch--quiet")
     if (this.hintTimer !== null) globalThis.clearTimeout(this.hintTimer)
-    this.hintTimer = globalThis.setTimeout(() => hint.classList.add("controls-hint--faded"), 6000)
+    this.hintTimer = globalThis.setTimeout(() => {
+      hint.classList.add("controls-hint--faded")
+      touch.classList.add("touch--quiet")
+    }, fadeMs)
   }
 
   setTimer(milliseconds: number): void {

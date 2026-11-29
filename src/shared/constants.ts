@@ -69,6 +69,10 @@ export const CAMERA = {
   lookAheadSec: 0.18,
   /** Mouse-drag orbit sensitivity, radians per pixel. */
   orbitSensitivity: 0.0045,
+  /** Locked-pointer mouse look (no button held), radians per pixel. */
+  mouseLookSensitivity: 0.0032,
+  /** Touch camera drag on the right half of the screen, radians per pixel. */
+  touchLookSensitivity: 0.0065,
   /** Lowest orbit pitch (nearly level with the runner), rad. */
   minPitch: 0.12,
   /** Highest orbit pitch (looking down at the runner), rad. */

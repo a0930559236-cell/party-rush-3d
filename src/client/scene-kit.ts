@@ -144,6 +144,9 @@ function createSky(): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> {
   return mesh
 }
 
+/** Widest vertical field of view on a portrait screen, degrees. */
+const PORTRAIT_MAX_FOV = 88
+
 export type SceneKit = {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
@@ -291,6 +294,16 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
       const width = globalThis.innerWidth
       const height = globalThis.innerHeight
       camera.aspect = width / height
+      // A portrait phone keeps the side view a square screen would have,
+      // widening the vertical angle instead of cropping the course.
+      camera.fov =
+        camera.aspect >= 1
+          ? CAMERA.fov
+          : Math.min(
+              PORTRAIT_MAX_FOV,
+              (2 * Math.atan(Math.tan((CAMERA.fov * Math.PI) / 360) / camera.aspect) * 180) /
+                Math.PI,
+            )
       camera.updateProjectionMatrix()
       renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, pixelRatioCap))
       renderer.setSize(width, height, false)

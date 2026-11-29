@@ -16,9 +16,10 @@
     "preview": "bun run scripts/preview.ts"
   },
   "dependencies": {
+    "hono": "latest",
+    "qrcode-generator": "^2.0.4",
     "three": "latest",
-    "zod": "latest",
-    "hono": "latest"
+    "zod": "latest"
   },
   "devDependencies": {
     "@biomejs/biome": "latest",

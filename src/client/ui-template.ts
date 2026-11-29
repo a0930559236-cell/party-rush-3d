@@ -4,6 +4,7 @@ export const SCREENS = [
   "start",
   "outfit",
   "records",
+  "share",
   "modes",
   "courses",
   "settings",
@@ -80,9 +81,10 @@ export const TEMPLATE = /* html */ `
     <div class="menu-row">
       <button id="open-outfit" class="btn btn--ghost btn--small" type="button">角色造型</button>
       <button id="open-records" class="btn btn--ghost btn--small" type="button">排行榜</button>
+      <button id="open-share" class="btn btn--ghost btn--small" type="button">現場試玩</button>
       <button id="open-settings" class="btn btn--ghost btn--small" type="button">設定</button>
     </div>
-    <p class="hint"><kbd>WASD</kbd> 移動 · <kbd>空白鍵</kbd> 跳躍 · <kbd>Shift</kbd> 飛撲 · <kbd>R</kbd> 回檢查點 · <kbd>Esc</kbd> 暫停</p>
+    <p class="hint"><kbd>WASD</kbd> 移動 · <kbd>滑鼠</kbd> 轉視角 · <kbd>空白鍵</kbd> 跳躍 · <kbd>Shift</kbd> 飛撲 · <kbd>R</kbd> 回檢查點 · <kbd>Esc</kbd> 暫停</p>
   </div>
   <button id="sound-toggle" class="sound" type="button" aria-pressed="false">音效：開</button>
 </section>
@@ -109,6 +111,22 @@ export const TEMPLATE = /* html */ `
     </div>
     <div class="actions actions--end">
       <button id="outfit-done" class="btn btn--primary" type="button">完成</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen screen--share" data-screen="share" hidden>
+  <div class="share">
+    <div class="share__code" id="share-code" aria-label="遊戲網址的 QR code"></div>
+    <div class="share__info">
+      <h2 class="share__title">現場試玩</h2>
+      <p class="share__url" id="share-url"></p>
+      <ol class="share__steps">
+        <li>用手機相機掃描 QR code，不用安裝</li>
+        <li>手機轉成橫向：左邊拖曳移動，右下角跳躍、飛撲</li>
+        <li>筆電也可以：WASD 移動，滑鼠轉視角</li>
+      </ol>
+      <button id="share-back" class="btn btn--ghost" type="button">返回（Esc）</button>
     </div>
   </div>
 </section>
@@ -219,8 +237,18 @@ export const TEMPLATE = /* html */ `
     <div class="hud__place" id="place"></div>
     <div class="hud__note" id="hud-note" hidden></div>
   </div>
-  <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> 移動 <kbd>空白鍵</kbd> 跳躍 <kbd>Shift</kbd> 飛撲 <kbd>R</kbd> 回檢查點 <kbd>Esc</kbd> 暫停</div>
+  <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> 移動 <kbd>滑鼠</kbd> 轉視角 <kbd>空白鍵</kbd> 跳躍 <kbd>Shift</kbd> 飛撲 <kbd>R</kbd> 回檢查點 <kbd>Esc</kbd> 暫停</div>
+  <div class="lock-hint" id="lock-hint" hidden>點一下畫面，用滑鼠轉視角</div>
   <div class="countdown" id="countdown" hidden></div>
+  <div class="touch" id="touch" hidden>
+    <div class="touch__stick" id="touch-stick" hidden><div class="touch__knob" id="touch-knob"></div></div>
+    <p class="touch__help">左邊拖曳移動・右邊拖曳轉視角</p>
+    <button class="touch__btn touch__btn--jump" id="touch-jump" type="button">跳</button>
+    <button class="touch__btn touch__btn--dive" id="touch-dive" type="button">撲</button>
+    <button class="touch__small touch__small--respawn" id="touch-respawn" type="button">回檢查點</button>
+    <button class="touch__small touch__small--pause" id="touch-pause" type="button" aria-label="暫停">暫停</button>
+    <p class="touch__rotate">把手機轉成橫向會比較好玩</p>
+  </div>
 </section>
 
 <section class="screen screen--pause" data-screen="pause" hidden>
