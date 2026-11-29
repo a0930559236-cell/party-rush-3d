@@ -1,6 +1,7 @@
 /**
- * The turning character on the outfit screen (規劃書 4.2: "a slowly rotating
- * preview that updates the moment an option changes").
+ * The character preview on the outfit screen (規劃書 4.2), updated the moment
+ * an option changes. It stands still (play-test 11/29: the turning was not
+ * wanted) and hops once when something changes.
  *
  * A small renderer of its own on the panel's canvas, created the first time
  * the screen opens and drawing only while the screen is visible — so it costs
@@ -18,7 +19,8 @@ export class OutfitPreview {
   private readonly renderer: THREE.WebGLRenderer
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50)
-  private readonly sim = createRunner({ x: 0, y: 0.45, z: 0 }, 0.5)
+  /** Turned a little to the side so hats read in depth; it does not spin. */
+  private readonly sim = createRunner({ x: 0, y: 0.45, z: 0 }, 0.3)
   private view: RunnerView | null = null
   private handle = 0
   private lastMs = 0
@@ -53,7 +55,7 @@ export class OutfitPreview {
     this.view = new RunnerView(look)
     this.scene.add(this.view.group)
     // A little hop so the change is noticed.
-    this.hop = 1
+    this.hop = this.reducedMotion ? 0 : 1
   }
 
   start(): void {
@@ -82,7 +84,6 @@ export class OutfitPreview {
       this.camera.aspect = width / height
       this.camera.updateProjectionMatrix()
     }
-    if (!this.reducedMotion) this.sim.yaw += dt * 0.8
     this.hop = Math.max(0, this.hop - dt * 2.6)
     const lift = Math.sin(this.hop * Math.PI) * 0.35
     this.sim.position.y = 0.45 + lift

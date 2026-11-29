@@ -91,6 +91,8 @@ export type RoundView = {
   readonly next: string
   /** Offer 「重新挑戰」 as well (the player was knocked out). */
   readonly retry: boolean
+  /** The tournament is over: Esc goes back to the menu, and the button says so. */
+  readonly escToMenu: boolean
 }
 
 export type BannerTone = "good" | "bad" | "gold" | "plain"
@@ -649,6 +651,9 @@ export class Ui {
     query<HTMLElement>(this.root, "#round-note").textContent = view.note
     query<HTMLElement>(this.root, "#round-next").textContent = view.next
     query<HTMLElement>(this.root, "#round-retry").hidden = !view.retry
+    query<HTMLElement>(this.root, "#round-menu").textContent = view.escToMenu
+      ? "回主選單（Esc）"
+      : "回主選單"
     const list = query<HTMLElement>(this.root, "#round-results")
     this.fillRows(list, view.rows)
     this.show("round")

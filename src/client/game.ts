@@ -153,6 +153,8 @@ export class Game {
   private survival: SurvivalRun | null = null
   private tournamentSeed = 0
   private roundTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  /** What the pending round timer will do; Esc runs it at once. */
+  private roundNext: (() => void) | null = null
   private board: Leaderboard = loadLeaderboard()
   /** The racer a spectating camera follows, and when it was picked. */
   private watching: RunnerSim | null = null
@@ -543,6 +545,20 @@ export class Game {
   private clearRoundTimer(): void {
     if (this.roundTimer !== null) globalThis.clearTimeout(this.roundTimer)
     this.roundTimer = null
+    this.roundNext = null
+  }
+
+  /** Runs `next` after the full-screen word has had its moment (or at once on Esc). */
+  private afterBanner(next: () => void): void {
+    this.clearRoundTimer()
+    this.roundNext = next
+    this.roundTimer = globalThis.setTimeout(() => this.flushBanner(), ROUND_SCREEN_DELAY_MS)
+  }
+
+  private flushBanner(): void {
+    const next = this.roundNext
+    this.clearRoundTimer()
+    next?.()
   }
 
   private startSurvival(name: string, colorIndex: number): void {
@@ -611,11 +627,10 @@ export class Game {
     this.ui.banner(text, tone)
     this.audio.play(summary.verdict === "eliminated" ? "hit" : "finish")
     if (summary.verdict === "champion") this.effects.finish(this.runner.sim.position)
-    this.roundTimer = globalThis.setTimeout(() => {
-      this.roundTimer = null
+    this.afterBanner(() => {
       if (summary.final) this.startPodium(summary, run)
       else this.ui.showRound(this.roundView(summary, run))
-    }, ROUND_SCREEN_DELAY_MS)
+    })
   }
 
   /** The final is over: the top three take the podium (規劃書 4.3, F-11). */
@@ -645,7 +660,7 @@ export class Game {
     this.npcs.setVisible(false)
     this.runner.setActive(false)
     this.ui.show(null)
-    this.ui.toast(`冠軍：${run.champion ?? ""}`)
+    this.ui.toast(`冠軍：${run.champion ?? ""}　（按 Esc 或點畫面跳過）`)
     this.audio.play("finish")
   }
 
@@ -662,12 +677,14 @@ export class Game {
   private flyPodium(dt: number): THREE.Vector3 | null {
     const podium = this.podium
     if (podium === null) return null
-    const wasDone = podium.finished
     const pose = podium.advance(dt)
     this.kit.camera.position.copy(pose.position)
     this.kit.camera.lookAt(pose.target)
+    // Show the final results once, whether the arc played out or was skipped
+    // (a skip lands between frames, so "just finished" cannot be detected here).
     const summary = this.podiumSummary
-    if (!wasDone && podium.finished && summary !== null && this.survival !== null) {
+    if (podium.finished && summary !== null && this.survival !== null) {
+      this.podiumSummary = null
       this.ui.showRound(this.roundView(summary, this.survival))
     }
     return pose.target
@@ -703,6 +720,7 @@ export class Game {
           rows,
           next: next?.qualify === 1 ? "進入決賽" : "下一回合",
           retry: false,
+          escToMenu: summary.final,
         }
       case "eliminated":
         return {
@@ -712,6 +730,7 @@ export class Game {
           rows,
           next: "觀戰到最後",
           retry: true,
+          escToMenu: summary.final,
         }
       case "champion":
         return {
@@ -721,6 +740,7 @@ export class Game {
           rows,
           next: "再玩一次",
           retry: false,
+          escToMenu: summary.final,
         }
       case "finalist":
         return {
@@ -730,6 +750,7 @@ export class Game {
           rows,
           next: "再玩一次",
           retry: false,
+          escToMenu: summary.final,
         }
       case "spectator":
         return summary.final
@@ -740,6 +761,7 @@ export class Game {
               rows,
               next: "再玩一次",
               retry: false,
+              escToMenu: summary.final,
             }
           : {
               kicker,
@@ -748,6 +770,7 @@ export class Game {
               rows,
               next: "觀看下一回合",
               retry: true,
+              escToMenu: summary.final,
             }
       default:
         return summary.verdict
@@ -869,6 +892,7 @@ export class Game {
       return
     }
     if (event.code !== "Escape" || event.repeat) return
+    if (this.tournamentEscape()) return
     if (this.paused) {
       this.resume()
       return
@@ -879,6 +903,26 @@ export class Game {
     this.paused = true
     this.audio.stopMusic()
     this.ui.show("pause")
+  }
+
+  /**
+   * Esc between tournament rounds: skips the full-screen word, and once the
+   * tournament is over takes the final results straight back to the menu.
+   */
+  private tournamentEscape(): boolean {
+    if (this.survival === null) return false
+    if (this.roundNext !== null) {
+      this.ui.hideBanner()
+      this.flushBanner()
+      return true
+    }
+    if (this.survival.over && this.ui.currentScreen === "round") {
+      this.leaveSolo()
+      this.director.backToMenu()
+      this.refreshCourseBadges()
+      return true
+    }
+    return false
   }
 
   private resume(): void {
