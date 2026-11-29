@@ -3,12 +3,15 @@
  * The renderer owns the canvas; this owns everything drawn on top of it.
  */
 
+import type { Hat, Pattern } from "../shared/cosmetics"
+import { HAT_LABELS, HATS, PATTERN_LABELS, PATTERNS } from "../shared/cosmetics"
 import { RUNNER_COLORS } from "../shared/course"
 import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS } from "../shared/medals"
 import type { RivalStrength } from "../shared/npc"
 import { RIVAL_STRENGTHS } from "../shared/npc"
 import type { RoomPhase, RoomSnapshot } from "../shared/room"
+import { OutfitPreview } from "./outfit-preview"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import type { Screen } from "./ui-template"
 import { escapeHtml, formatTime, query, SCREENS, TEMPLATE } from "./ui-template"
@@ -24,6 +27,8 @@ export type UiHandlers = {
   onRivalsChange(strength: RivalStrength): void
   onRoundNext(): void
   onRoundRetry(): void
+  onOpenRecords(): void
+  onClearRecords(): void
   onPlayOnline(name: string, colorIndex: number, code: string | null): void
   onReady(ready: boolean): void
   onLeaveLobby(): void
@@ -90,6 +95,20 @@ export type RoundView = {
 
 export type BannerTone = "good" | "bad" | "gold" | "plain"
 
+/** One course's tab on the leaderboard screen. */
+export type RecordsTab = {
+  readonly id: string
+  readonly name: string
+  /** "最佳獎牌：金牌", or "" when none yet. */
+  readonly medal: string
+  readonly rows: readonly ResultRow[]
+}
+
+export type RecordsView = {
+  readonly championships: number
+  readonly tabs: readonly RecordsTab[]
+}
+
 const COURSE_TITLES: Readonly<Record<CourseMode, string>> = {
   race: "競速闖關：選擇關卡",
   trial: "限時挑戰：選擇關卡",
@@ -116,6 +135,12 @@ export class Ui {
   private toastTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private bannerTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private courseMode: CourseMode = "race"
+  private hat: Hat
+  private pattern: Pattern
+  private preview: OutfitPreview | null = null
+  private records: RecordsView = { championships: 0, tabs: [] }
+  private recordsTab = 0
+  private clearTimer: ReturnType<typeof globalThis.setTimeout> | null = null
 
   constructor(root: HTMLElement, handlers: UiHandlers, options: UiOptions) {
     this.root = root
@@ -123,10 +148,18 @@ export class Ui {
     root.innerHTML = TEMPLATE
     this.canvas = query<HTMLCanvasElement>(root, "#stage")
     this.colorIndex = options.profile.colorIndex % RUNNER_COLORS.length
+    this.hat = options.profile.hat
+    this.pattern = options.profile.pattern
     query<HTMLInputElement>(root, "#name-input").value = options.profile.name
     query<HTMLElement>(root, "#play-online").hidden = !options.online
     query<HTMLElement>(root, "#room-field").hidden = !options.online
     this.buildColorRow()
+    this.buildChoices("#hat-row", HATS, HAT_LABELS, this.hat, (hat) => {
+      this.hat = hat
+    })
+    this.buildChoices("#pattern-row", PATTERNS, PATTERN_LABELS, this.pattern, (pattern) => {
+      this.pattern = pattern
+    })
     this.buildCourseList(options.courses)
     this.setQualitySelection(options.settings.quality)
     this.setRivalSelection(options.settings.rivals)
@@ -142,7 +175,48 @@ export class Ui {
 
   private emitProfile(): void {
     const raw = query<HTMLInputElement>(this.root, "#name-input").value.trim()
-    this.handlers.onProfileChange({ name: raw, colorIndex: this.colorIndex })
+    this.handlers.onProfileChange({
+      name: raw,
+      colorIndex: this.colorIndex,
+      hat: this.hat,
+      pattern: this.pattern,
+    })
+    this.preview?.setLook(this.look)
+  }
+
+  /** The outfit currently chosen on the outfit screen. */
+  get look(): { readonly color: string; readonly hat: Hat; readonly pattern: Pattern } {
+    return {
+      color: RUNNER_COLORS[this.colorIndex] ?? RUNNER_COLORS[0],
+      hat: this.hat,
+      pattern: this.pattern,
+    }
+  }
+
+  /** A row of toggle chips (hats, patterns); exactly one is pressed. */
+  private buildChoices<T extends string>(
+    selector: string,
+    values: readonly T[],
+    labels: Readonly<Record<T, string>>,
+    chosen: T,
+    pick: (value: T) => void,
+  ): void {
+    const row = query<HTMLDivElement>(this.root, selector)
+    for (const value of values) {
+      const chip = document.createElement("button")
+      chip.type = "button"
+      chip.className = "chip"
+      chip.textContent = labels[value]
+      chip.setAttribute("aria-pressed", String(value === chosen))
+      chip.addEventListener("click", () => {
+        for (const other of row.querySelectorAll(".chip"))
+          other.setAttribute("aria-pressed", "false")
+        chip.setAttribute("aria-pressed", "true")
+        pick(value)
+        this.emitProfile()
+      })
+      row.append(chip)
+    }
   }
 
   private buildColorRow(): void {
@@ -232,6 +306,38 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#open-settings").addEventListener("click", () =>
       this.show("settings"),
     )
+    query<HTMLButtonElement>(this.root, "#open-outfit").addEventListener("click", () =>
+      this.show("outfit"),
+    )
+    query<HTMLButtonElement>(this.root, "#outfit-done").addEventListener("click", () => {
+      this.emitProfile()
+      this.show("start")
+    })
+    query<HTMLButtonElement>(this.root, "#open-records").addEventListener("click", () =>
+      this.handlers.onOpenRecords(),
+    )
+    query<HTMLButtonElement>(this.root, "#records-back").addEventListener("click", () =>
+      this.show("start"),
+    )
+    const clear = query<HTMLButtonElement>(this.root, "#clear-records")
+    clear.addEventListener("click", () => {
+      // Two presses: the first only arms the button.
+      if (this.clearTimer === null) {
+        clear.textContent = "再按一次確認清除"
+        this.clearTimer = globalThis.setTimeout(() => {
+          this.clearTimer = null
+          clear.textContent = "清除紀錄"
+        }, 3000)
+        return
+      }
+      globalThis.clearTimeout(this.clearTimer)
+      this.clearTimer = null
+      clear.textContent = "已清除"
+      this.handlers.onClearRecords()
+      globalThis.setTimeout(() => {
+        clear.textContent = "清除紀錄"
+      }, 1500)
+    })
     query<HTMLButtonElement>(this.root, "#settings-back").addEventListener("click", () =>
       this.show("start"),
     )
@@ -318,6 +424,62 @@ export class Ui {
     }
   }
 
+  /** The 3D preview exists only once the outfit screen has been opened, and draws only while it shows. */
+  private togglePreview(visible: boolean): void {
+    if (!visible) {
+      this.preview?.stop()
+      return
+    }
+    if (this.preview === null) {
+      const reduced = globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches
+      try {
+        this.preview = new OutfitPreview(
+          query<HTMLCanvasElement>(this.root, "#outfit-preview"),
+          reduced,
+        )
+      } catch {
+        // No second WebGL context available: the options still work without a preview.
+        query<HTMLElement>(this.root, "#outfit-preview").hidden = true
+        return
+      }
+      this.preview.setLook(this.look)
+    }
+    this.preview.start()
+  }
+
+  showRecords(view: RecordsView): void {
+    this.records = view
+    this.recordsTab = Math.min(this.recordsTab, Math.max(0, view.tabs.length - 1))
+    query<HTMLElement>(this.root, "#records-wins").textContent =
+      `淘汰賽奪冠 ${view.championships} 次`
+    const tabs = query<HTMLElement>(this.root, "#records-tabs")
+    tabs.replaceChildren()
+    view.tabs.forEach((tab, index) => {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.className = "tab"
+      button.setAttribute("role", "tab")
+      button.textContent = tab.name
+      button.addEventListener("click", () => {
+        this.recordsTab = index
+        this.renderRecordsTab()
+      })
+      tabs.append(button)
+    })
+    this.renderRecordsTab()
+    this.show("records")
+  }
+
+  private renderRecordsTab(): void {
+    const tab = this.records.tabs[this.recordsTab]
+    this.root.querySelectorAll("#records-tabs .tab").forEach((button, index) => {
+      button.setAttribute("aria-selected", String(index === this.recordsTab))
+    })
+    query<HTMLElement>(this.root, "#records-medal").textContent = tab?.medal ?? ""
+    this.fillRows(query<HTMLElement>(this.root, "#records-list"), tab?.rows ?? [])
+    query<HTMLElement>(this.root, "#records-empty").hidden = (tab?.rows.length ?? 0) > 0
+  }
+
   /** The full-screen word for a big moment: 晉級！、淘汰、冠軍！ */
   banner(text: string, tone: BannerTone, durationMs = 1800): void {
     const element = query<HTMLElement>(this.root, "#banner")
@@ -380,11 +542,13 @@ export class Ui {
     return null
   }
 
-  show(screen: Screen): void {
+  /** null hides every screen (the podium ceremony plays on a bare canvas). */
+  show(screen: Screen | null): void {
     for (const name of SCREENS) {
       const section = query<HTMLElement>(this.root, `[data-screen="${name}"]`)
       section.hidden = name !== screen
     }
+    this.togglePreview(screen === "outfit")
     if (screen === "hud") this.resetControlsHint()
   }
 

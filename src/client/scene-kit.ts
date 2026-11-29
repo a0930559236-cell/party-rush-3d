@@ -56,7 +56,7 @@ export function createVinyl(color: string, options: VinylOptions = {}): THREE.Me
  * ambient and adds three dim light cards, so clearcoat still reads as glossy
  * plastic without nuking albedo or shadows.
  */
-function createStudioEnvironment(theme: CourseTheme): THREE.Scene {
+export function createStudioEnvironment(theme: CourseTheme): THREE.Scene {
   const scene = new THREE.Scene()
   const domeGeometry = new THREE.SphereGeometry(50, 32, 24)
   const positions = domeGeometry.getAttribute("position")
@@ -151,6 +151,12 @@ export type SceneKit = {
   readonly sun: THREE.DirectionalLight
   /** Sky, fog, light and reflections for a course (規劃書 4.1). */
   applyTheme(theme: CourseTheme): void
+  /**
+   * Multiplies the theme's fill light (1 = as themed). The podium uses it to
+   * light the winners on the night course without adding a light, which would
+   * recompile every material.
+   */
+  setFillBoost(factor: number): void
   /** Caps devicePixelRatio (quality presets) and re-applies the size. */
   setPixelRatioCap(cap: number): void
   resize(): void
@@ -272,6 +278,10 @@ export function createSceneKit(canvas: HTMLCanvasElement): SceneKit {
       bounce.intensity = theme.fill.intensity
       renderer.toneMappingExposure = theme.exposure
       buildEnvironment(theme)
+    },
+    setFillBoost(factor) {
+      bounce.intensity = currentTheme.fill.intensity * factor
+      sun.intensity = currentTheme.sun.intensity * Math.max(1, factor * 0.6)
     },
     setPixelRatioCap(cap) {
       pixelRatioCap = cap

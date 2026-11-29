@@ -18,6 +18,7 @@ import type {
   Vec3,
   WorldSnapshot,
 } from "../shared/types"
+import type { RunnerLook } from "./runner-view"
 import { RunnerView } from "./runner-view"
 
 const AUTOPILOT_SEED = 7
@@ -29,12 +30,14 @@ export class LocalRunner {
   private view: RunnerView
   private pilot: NpcRacer | null = null
   private racing = true
+  private look: RunnerLook
 
   constructor(scene: THREE.Scene, course: CourseDefinition, color: string) {
     this.scene = scene
     this.course = course
     this.sim = createRunner(course.spawn, course.spawnYaw)
-    this.view = new RunnerView(color)
+    this.look = { color, hat: "none", pattern: "plain" }
+    this.view = new RunnerView(this.look)
     scene.add(this.view.group)
   }
 
@@ -66,9 +69,20 @@ export class LocalRunner {
   }
 
   setColor(color: string): void {
+    this.setLook({ ...this.look, color })
+  }
+
+  /** Rebuilds the mesh only when something visible changed. */
+  setLook(look: RunnerLook): void {
+    const same =
+      look.color === this.look.color &&
+      look.hat === this.look.hat &&
+      look.pattern === this.look.pattern
+    this.look = look
+    if (same) return
     this.scene.remove(this.view.group)
     this.view.dispose()
-    this.view = new RunnerView(color)
+    this.view = new RunnerView(look)
     this.view.group.visible = this.racing
     this.scene.add(this.view.group)
   }

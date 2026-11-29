@@ -10,8 +10,10 @@
 import * as THREE from "three"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import { RUNNER } from "../shared/constants"
+import type { Hat, Pattern } from "../shared/cosmetics"
 import type { RunnerSim, RunnerState } from "../shared/types"
 import { createNameLabel, type NameLabel } from "./name-label"
+import { bellyTexture, buildHat, HAT_BASE_Y } from "./runner-hats"
 import { createVinyl } from "./scene-kit"
 
 /** Egg silhouette: widest at 40% height, tapering into the dome. Units are metres. */
@@ -29,6 +31,31 @@ const BODY_PROFILE: readonly (readonly [number, number])[] = [
   [0.06, 1.46],
   [0.0, 1.48],
 ]
+
+/** The body radius at height `y`, read off BODY_PROFILE (linear between points). */
+function profileRadius(y: number): number {
+  for (let index = 1; index < BODY_PROFILE.length; index += 1) {
+    const [x0, y0] = BODY_PROFILE[index - 1] ?? [0, 0]
+    const [x1, y1] = BODY_PROFILE[index] ?? [0, 0]
+    if (y <= y1) return x0 + ((x1 - x0) * (y - y0)) / Math.max(1e-6, y1 - y0)
+  }
+  return 0
+}
+
+/**
+ * The belly panel: a slice of the egg's own surface on the front, a hair
+ * outside it, so a texture (an oval with the pattern) sits flat on the body.
+ * UVs run left→right across the front and bottom→top, evenly in height.
+ */
+function bellyPanel(): THREE.LatheGeometry {
+  const points: THREE.Vector2[] = []
+  const steps = 12
+  for (let index = 0; index <= steps; index += 1) {
+    const y = 0.2 + (0.7 * index) / steps
+    points.push(new THREE.Vector2(profileRadius(y) * 1.012, y))
+  }
+  return new THREE.LatheGeometry(points, 20, -Math.PI * 0.3, Math.PI * 0.6)
+}
 
 const lighten = (hex: string, amount: number): THREE.Color =>
   new THREE.Color(hex).lerp(new THREE.Color("#ffffff"), amount)
@@ -48,6 +75,16 @@ type SharedAssets = {
   readonly glint: THREE.Material
   readonly rim: THREE.Material
 }
+
+/** What a runner wears (規劃書 4.2). A bare colour string means no hat, plain belly. */
+export type RunnerLook = {
+  readonly color: string
+  readonly hat: Hat
+  readonly pattern: Pattern
+}
+
+const lookOf = (look: string | RunnerLook): RunnerLook =>
+  typeof look === "string" ? { color: look, hat: "none", pattern: "plain" } : look
 
 let shared: SharedAssets | null = null
 
@@ -69,15 +106,7 @@ function assets(): SharedAssets {
       BODY_PROFILE.map(([x, y]) => new THREE.Vector2(x, y)),
       40,
     ),
-    belly: new THREE.SphereGeometry(
-      0.5,
-      24,
-      18,
-      Math.PI * 0.62,
-      Math.PI * 0.76,
-      Math.PI * 0.34,
-      Math.PI * 0.44,
-    ),
+    belly: bellyPanel(),
     eyes,
     glints,
     arm: new THREE.SphereGeometry(0.13, 16, 12),
@@ -101,6 +130,9 @@ export class RunnerView {
   private readonly armLeft: THREE.Mesh
   private readonly armRight: THREE.Mesh
   private readonly antenna = new THREE.Group()
+  private readonly hat: THREE.Object3D | null
+  private readonly halo: THREE.Object3D | null
+  private haloPhase = Math.random() * Math.PI * 2
   private readonly label: NameLabel | null
   private readonly bodyMaterial: THREE.MeshPhysicalMaterial
   private readonly bellyMaterial: THREE.MeshPhysicalMaterial
@@ -111,16 +143,20 @@ export class RunnerView {
   private antennaVelocity = 0
   private lastState: RunnerState = "idle"
 
-  constructor(color: string, label?: string) {
+  constructor(appearance: string | RunnerLook, label?: string) {
     const kit = assets()
+    const look = lookOf(appearance)
+    const color = look.color
     this.bodyMaterial = createVinyl(color, {
       roughness: 0.28,
       clearcoat: 0.85,
       clearcoatRoughness: 0.15,
       sheen: 0.4,
     })
+    // The texture carries the belly colour, its oval outline and the pattern.
     this.bellyMaterial = new THREE.MeshPhysicalMaterial({
-      color: lighten(color, 0.34),
+      map: bellyTexture(look.pattern, lighten(color, 0.4)),
+      alphaTest: 0.5,
       roughness: 0.3,
       clearcoat: 0.8,
       clearcoatRoughness: 0.18,
@@ -137,11 +173,8 @@ export class RunnerView {
     rim.scale.setScalar(1.045)
     this.body.add(rim)
 
-    // Belly panel: a shell patch on the front, slightly proud of the body.
-    const belly = new THREE.Mesh(kit.belly, this.bellyMaterial)
-    belly.scale.set(1.06, 1.28, 1.06)
-    belly.position.y = 0.62
-    this.body.add(belly)
+    // Belly: an oval panel on the front of the egg, carrying the pattern.
+    this.body.add(new THREE.Mesh(kit.belly, this.bellyMaterial))
 
     this.body.add(new THREE.Mesh(kit.eyes, kit.ink))
     this.body.add(new THREE.Mesh(kit.glints, kit.glint))
@@ -165,6 +198,18 @@ export class RunnerView {
     this.antenna.add(stalk, ball)
     this.antenna.position.y = 1.44
     this.body.add(this.antenna)
+
+    // A hat takes the antenna's place on top of the head.
+    this.hat = buildHat(look.hat)
+    this.halo = this.hat?.name === "halo" ? this.hat : null
+    if (this.hat !== null) {
+      this.hat.position.y += HAT_BASE_Y
+      this.hat.traverse((part) => {
+        part.castShadow = true
+      })
+      this.body.add(this.hat)
+      this.antenna.visible = false
+    }
 
     const makeLeg = (side: number): THREE.Mesh => {
       const leg = new THREE.Mesh(kit.leg, this.bodyMaterial)
@@ -237,6 +282,11 @@ export class RunnerView {
     this.antennaVelocity *= 2 ** (-dt / 0.14)
     this.antennaAngle += this.antennaVelocity * dt
     this.antenna.rotation.x = THREE.MathUtils.clamp(this.antennaAngle, -0.9, 0.9)
+
+    if (this.halo !== null) {
+      this.haloPhase += dt * 2.4
+      this.halo.position.y = HAT_BASE_Y + 0.36 + Math.sin(this.haloPhase) * 0.04
+    }
   }
 
   /** Per-runner resources only; shared geometry and ink/accent materials persist. */

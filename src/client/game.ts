@@ -10,11 +10,13 @@
 
 import type * as THREE from "three"
 import { RUNNER } from "../shared/constants"
+import { rivalColorSlots } from "../shared/cosmetics"
 import { COURSES, DEV_COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
 import { themeFor, themeOrDefault } from "../shared/course-themes"
 import { FallingTileClock } from "../shared/falling-tiles"
 import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS, MEDALS, medalFor, medalInReach, targetsFor } from "../shared/medals"
+import type { NpcEntrant } from "../shared/npc"
 import { createNpcEntrants, RIVAL_FIELDS } from "../shared/npc"
 import { routeProgress } from "../shared/route-progress"
 import { isPlayer, TOURNAMENT_ROUNDS } from "../shared/tournament"
@@ -40,12 +42,22 @@ import { FpsMeter } from "./fps-meter"
 import { FrameLoop } from "./frame-loop"
 import { InputSource } from "./input"
 import type { Leaderboard, RunOutcome } from "./leaderboard"
-import { loadLeaderboard, recordChampion, recordRun, saveLeaderboard, today } from "./leaderboard"
+import {
+  clearLeaderboard,
+  EMPTY_BOARD,
+  loadLeaderboard,
+  recordChampion,
+  recordRun,
+  saveLeaderboard,
+  today,
+} from "./leaderboard"
 import { LocalRunner } from "./local-runner"
-import { NpcPack } from "./npc-pack"
+import { NpcPack, npcLook } from "./npc-pack"
 import { PartyLink } from "./party-link"
 import type { PartyPorts } from "./party-wiring"
 import { partyEvents } from "./party-wiring"
+import type { PodiumPlace } from "./podium"
+import { Podium } from "./podium"
 import {
   applyQuality,
   defaultQuality,
@@ -64,11 +76,11 @@ import { RemoteRunners } from "./remote-runners"
 import type { SceneKit } from "./scene-kit"
 import { createSceneKit } from "./scene-kit"
 import { multiplayerEnabled } from "./server-config"
-import type { QualityLevel, Settings } from "./storage"
+import type { Profile, QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import type { RoundSummary } from "./survival-run"
 import { SurvivalRun } from "./survival-run"
-import type { ResultRow, RoundView } from "./ui"
+import type { RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
 
 /** The benchmark measures the full field the plan targets: you plus 7. */
@@ -82,6 +94,21 @@ const ROUND_SCREEN_DELAY_MS = 1900
 const WATCH_OTHERS_AFTER_MS = 2200
 /** A spectator camera re-picks the leader at most this often. */
 const WATCH_REPICK_MS = 2500
+
+/** Extra fill light on the podium, so the winners read even on the night course. */
+const PODIUM_FILL_BOOST = 2.6
+
+/** Top of the highest platform under (x, z) that is no higher than `below`. */
+function floorAt(course: CourseDefinition, x: number, z: number, below: number): number {
+  let best = Number.NEGATIVE_INFINITY
+  for (const platform of course.platforms) {
+    const { center, halfExtents } = platform.box
+    if (Math.abs(x - center.x) > halfExtents.x || Math.abs(z - center.z) > halfExtents.z) continue
+    const top = center.y + halfExtents.y
+    if (top <= below && top > best) best = top
+  }
+  return Number.isFinite(best) ? best : course.finish.center.y - course.finish.halfExtents.y
+}
 
 const randomSeed = (): number => Math.floor(Math.random() * 1_000_000)
 
@@ -131,6 +158,9 @@ export class Game {
   private watching: RunnerSim | null = null
   private watchPickAtMs = 0
   private watchAfterMs = 0
+  /** The champion ceremony after a tournament final, and the summary it leads to. */
+  private podium: Podium | null = null
+  private podiumSummary: RoundSummary | null = null
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -169,7 +199,9 @@ export class Game {
             this.startSurvival(this.director.playerName, this.director.currentColorIndex)
             return
           }
-          this.director.restart(this.fieldFor(this.director.soloKind))
+          this.director.restart(
+            this.fieldFor(this.director.soloKind, this.director.currentColorIndex),
+          )
           this.updateHudNote()
         },
         onBackToMenu: () => {
@@ -182,7 +214,16 @@ export class Game {
           this.audio.setMuted(muted)
           this.updateSettings({ muted })
         },
-        onProfileChange: (profile) => saveProfile(profile),
+        onProfileChange: (profile) => {
+          saveProfile(profile)
+          this.wear(profile)
+        },
+        onOpenRecords: () => this.ui.showRecords(this.recordsView()),
+        onClearRecords: () => {
+          clearLeaderboard()
+          this.board = EMPTY_BOARD
+          this.refreshCourseBadges()
+        },
         onQualityChange: (level) => {
           this.updateSettings({ quality: level })
           this.setQuality(level ?? defaultQuality(this.coarsePointer))
@@ -221,6 +262,7 @@ export class Game {
     this.npcs = new NpcPack(this.kit.scene, this.course)
     this.party = new PartyLink(partyEvents(this.partyPorts()))
     this.runner = new LocalRunner(this.kit.scene, this.course, RUNNER_COLORS[0] ?? "#FF7A5C")
+    this.wear(loadProfile())
     const game = this
     this.director = new RaceDirector({
       ui: this.ui,
@@ -249,7 +291,10 @@ export class Game {
     globalThis.addEventListener("resize", () => this.kit.resize())
     globalThis.addEventListener("keydown", this.onKeyDown)
     this.input.attach(this.ui.canvas)
-    this.ui.canvas.addEventListener("pointerdown", () => this.intro?.skip())
+    this.ui.canvas.addEventListener("pointerdown", () => {
+      this.intro?.skip()
+      this.podium?.skip()
+    })
     this.ui.show("start")
     this.refreshCourseBadges()
     this.camera.snapTo(this.course.spawn, this.course.spawnYaw)
@@ -422,19 +467,57 @@ export class Game {
   // ---- solo modes (規劃書 5.3) --------------------------------------------------
 
   /** Seven rivals of the chosen strength for a race; nobody for a time trial. */
-  private fieldFor(kind: SoloKind): SoloField {
+  private fieldFor(kind: SoloKind, playerColor: number): SoloField {
     if (kind === "trial") return NO_RIVALS
     const seed = randomSeed()
+    return { seed, rivals: this.rivals(seed, playerColor) }
+  }
+
+  /** Seven rivals of the chosen strength, none wearing the player's colour. */
+  private rivals(seed: number, playerColor: number): NpcEntrant[] {
+    const colors = rivalColorSlots(playerColor, SOLO_RIVALS)
+    return createNpcEntrants(seed, SOLO_RIVALS, RIVAL_FIELDS[this.settings.rivals]).map(
+      (entrant, index) => ({ ...entrant, colorIndex: colors[index] ?? entrant.colorIndex }),
+    )
+  }
+
+  /** Puts the saved outfit on the player's runner. */
+  private wear(profile: Profile): void {
+    this.runner.setLook({
+      color: RUNNER_COLORS[profile.colorIndex % RUNNER_COLORS.length] ?? "#FF7A5C",
+      hat: profile.hat,
+      pattern: profile.pattern,
+    })
+  }
+
+  private recordsView(): RecordsView {
     return {
-      seed,
-      rivals: createNpcEntrants(seed, SOLO_RIVALS, RIVAL_FIELDS[this.settings.rivals]),
+      championships: this.board.championships,
+      tabs: this.courses
+        .filter((course) => targetsFor(course.id) !== null)
+        .map((course) => {
+          const medal = this.board.medals[course.id]
+          return {
+            id: course.id,
+            name: course.name,
+            medal: medal === undefined ? "還沒有獎牌" : `最佳獎牌：${MEDAL_LABELS[medal]}`,
+            rows: (this.board.courses[course.id] ?? []).map((record, index) => ({
+              place: index + 1,
+              name: formatTime(record.timeMs),
+              detail: record.date,
+              ...(record.medal === null
+                ? {}
+                : { tag: { text: MEDAL_LABELS[record.medal], tone: record.medal } }),
+            })),
+          }
+        }),
     }
   }
 
   private playSolo(name: string, colorIndex: number, courseId: string, kind: SoloKind): void {
     this.leaveSolo()
     this.switchCourse(courseId)
-    this.director.startSolo(name, colorIndex, kind, this.fieldFor(kind))
+    this.director.startSolo(name, colorIndex, kind, this.fieldFor(kind, colorIndex))
     // NPCs, labels and the course are all in the scene now.
     void this.warmUp()
     const targets = kind === "trial" ? targetsFor(this.course.id) : null
@@ -449,6 +532,7 @@ export class Game {
   /** Drops any tournament and spectating state (menu, another mode). */
   private leaveSolo(): void {
     this.clearRoundTimer()
+    this.endPodium()
     this.ui.hideBanner()
     this.survival = null
     this.watching = null
@@ -464,11 +548,7 @@ export class Game {
   private startSurvival(name: string, colorIndex: number): void {
     this.leaveSolo()
     this.tournamentSeed = randomSeed()
-    const rivals = createNpcEntrants(
-      this.tournamentSeed,
-      SOLO_RIVALS,
-      RIVAL_FIELDS[this.settings.rivals],
-    )
+    const rivals = this.rivals(this.tournamentSeed, colorIndex)
     this.survival = new SurvivalRun({ name, colorIndex }, rivals)
     this.beginRound()
   }
@@ -478,6 +558,7 @@ export class Game {
     const round = run?.round ?? null
     if (run === null || round === null) return
     this.clearRoundTimer()
+    this.endPodium()
     this.ui.hideBanner()
     run.beginRound()
     this.watching = null
@@ -532,8 +613,64 @@ export class Game {
     if (summary.verdict === "champion") this.effects.finish(this.runner.sim.position)
     this.roundTimer = globalThis.setTimeout(() => {
       this.roundTimer = null
-      this.ui.showRound(this.roundView(summary, run))
+      if (summary.final) this.startPodium(summary, run)
+      else this.ui.showRound(this.roundView(summary, run))
     }, ROUND_SCREEN_DELAY_MS)
+  }
+
+  /** The final is over: the top three take the podium (規劃書 4.3, F-11). */
+  private startPodium(summary: RoundSummary, run: SurvivalRun): void {
+    this.endPodium()
+    const profile = loadProfile()
+    const places: PodiumPlace[] = summary.standings.slice(0, 3).map((standing, index) => {
+      const { entrant } = standing
+      const look = isPlayer(entrant)
+        ? {
+            color: RUNNER_COLORS[profile.colorIndex % RUNNER_COLORS.length] ?? "#FF7A5C",
+            hat: profile.hat,
+            pattern: profile.pattern,
+          }
+        : npcLook(entrant.name, entrant.colorIndex)
+      // The champion is crowned (規劃書 4.2).
+      return { name: entrant.name, look: index === 0 ? { ...look, hat: "crown" } : look }
+    })
+    const finish = this.course.finish
+    const x = finish.center.x
+    const z = finish.center.z + 3
+    const anchor = { x, y: floorAt(this.course, x, z, finish.center.y + 1), z }
+    this.podium = new Podium(places, anchor, this.reducedMotion)
+    this.podiumSummary = summary
+    this.kit.scene.add(this.podium.group)
+    this.kit.setFillBoost(PODIUM_FILL_BOOST)
+    this.npcs.setVisible(false)
+    this.runner.setActive(false)
+    this.ui.show(null)
+    this.ui.toast(`冠軍：${run.champion ?? ""}`)
+    this.audio.play("finish")
+  }
+
+  /** Removes the ceremony (next tournament, back to the menu). */
+  private endPodium(): void {
+    if (this.podium !== null) this.kit.setFillBoost(1)
+    this.podium?.dispose()
+    this.podium = null
+    this.podiumSummary = null
+    this.npcs.setVisible(true)
+  }
+
+  /** Camera pose for the ceremony; shows the final results once its arc has played. */
+  private flyPodium(dt: number): THREE.Vector3 | null {
+    const podium = this.podium
+    if (podium === null) return null
+    const wasDone = podium.finished
+    const pose = podium.advance(dt)
+    this.kit.camera.position.copy(pose.position)
+    this.kit.camera.lookAt(pose.target)
+    const summary = this.podiumSummary
+    if (!wasDone && podium.finished && summary !== null && this.survival !== null) {
+      this.ui.showRound(this.roundView(summary, this.survival))
+    }
+    return pose.target
   }
 
   private roundView(summary: RoundSummary, run: SurvivalRun): RoundView {
@@ -727,6 +864,10 @@ export class Game {
       this.intro.skip()
       return
     }
+    if (this.podium !== null && !this.podium.finished) {
+      this.podium.skip()
+      return
+    }
     if (event.code !== "Escape" || event.repeat) return
     if (this.paused) {
       this.resume()
@@ -891,7 +1032,7 @@ export class Game {
 
     const sim = this.followTarget(nowMs)
     this.orbit = updateOrbit(this.orbit, this.input.takeOrbitDelta(), sim.velocity, dt)
-    const pose = this.warming === null ? this.flyIntro(dt) : null
+    const pose = this.flyPodium(dt) ?? (this.warming === null ? this.flyIntro(dt) : null)
     const focus = pose ?? sim.position
     if (pose === null) {
       this.camera.update(sim.position, sim.velocity, this.orbit, dt, this.reducedMotion)

@@ -7,6 +7,7 @@
 
 import type * as THREE from "three"
 import { RUNNER } from "../shared/constants"
+import { npcCosmetics } from "../shared/cosmetics"
 import { RUNNER_COLORS } from "../shared/course"
 import type { CrowdBody } from "../shared/crowd"
 import type { NpcDifficulty, NpcEntrant, NpcRacer } from "../shared/npc"
@@ -24,6 +25,7 @@ import type {
 import { NEUTRAL_INPUT } from "../shared/types"
 import type { FinisherRow } from "./race-results"
 import { localFinisherId } from "./race-results"
+import type { RunnerLook } from "./runner-view"
 import { RunnerView } from "./runner-view"
 
 type NpcEntry = { readonly racer: NpcRacer; readonly sim: RunnerSim; readonly view: RunnerView }
@@ -42,6 +44,16 @@ export function startOffset(spawn: Vec3, index: number): Vec3 {
     x: spawn.x + ((index % 4) - 1.5) * 1.5,
     y: spawn.y,
     z: spawn.z - Math.floor(index / 4) * 1.6,
+  }
+}
+
+/** A computer racer's outfit as the renderer wants it. */
+export function npcLook(name: string, colorIndex: number): RunnerLook {
+  const outfit = npcCosmetics(name, colorIndex)
+  return {
+    color: RUNNER_COLORS[outfit.color] ?? "#5CC9F5",
+    hat: outfit.hat,
+    pattern: outfit.pattern,
   }
 }
 
@@ -102,10 +114,7 @@ export class NpcPack {
   private place(racers: readonly NpcRacer[]): void {
     this.dispose()
     racers.forEach((racer, slot) => {
-      const view = new RunnerView(
-        RUNNER_COLORS[racer.colorIndex % RUNNER_COLORS.length] ?? "#5CC9F5",
-        racer.name,
-      )
+      const view = new RunnerView(npcLook(racer.name, racer.colorIndex), racer.name)
       this.scene.add(view.group)
       const sim = createRunner(startOffset(this.course.spawn, slot), this.course.spawnYaw)
       this.entries.push({ racer, sim, view })
@@ -180,6 +189,11 @@ export class NpcPack {
       }
       onEvents(events)
     }
+  }
+
+  /** Hide the pack (the podium ceremony shows its own figures). */
+  setVisible(visible: boolean): void {
+    for (const entry of this.entries) entry.view.group.visible = visible
   }
 
   render(dt: number): void {

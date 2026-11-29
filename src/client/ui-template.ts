@@ -2,6 +2,8 @@
 
 export const SCREENS = [
   "start",
+  "outfit",
+  "records",
   "modes",
   "courses",
   "settings",
@@ -67,10 +69,6 @@ export const TEMPLATE = /* html */ `
       <span class="field__label">玩家名稱</span>
       <input id="name-input" class="field__input" maxlength="16" placeholder="玩家" autocomplete="off" />
     </label>
-    <fieldset class="colors">
-      <legend class="field__label">角色顏色</legend>
-      <div id="color-row" class="colors__row"></div>
-    </fieldset>
     <div class="actions">
       <button id="play-solo" class="btn btn--primary" type="button">開始遊戲</button>
       <button id="play-online" class="btn btn--secondary" type="button">線上遊玩</button>
@@ -80,11 +78,53 @@ export const TEMPLATE = /* html */ `
       <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="ABCD" autocomplete="off" />
     </label>
     <div class="menu-row">
+      <button id="open-outfit" class="btn btn--ghost btn--small" type="button">角色造型</button>
+      <button id="open-records" class="btn btn--ghost btn--small" type="button">排行榜</button>
       <button id="open-settings" class="btn btn--ghost btn--small" type="button">設定</button>
     </div>
     <p class="hint"><kbd>WASD</kbd> 移動 · <kbd>空白鍵</kbd> 跳躍 · <kbd>Shift</kbd> 飛撲 · <kbd>R</kbd> 回檢查點 · <kbd>Esc</kbd> 暫停</p>
   </div>
   <button id="sound-toggle" class="sound" type="button" aria-pressed="false">音效：開</button>
+</section>
+
+<section class="screen screen--outfit" data-screen="outfit" hidden>
+  <div class="panel panel--wide">
+    <h2 class="panel__title">角色造型</h2>
+    <div class="outfit">
+      <canvas id="outfit-preview" class="outfit__preview" aria-label="角色預覽"></canvas>
+      <div class="outfit__options">
+        <fieldset class="colors">
+          <legend class="field__label">身體顏色</legend>
+          <div id="color-row" class="colors__row"></div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend class="field__label">頭飾</legend>
+          <div id="hat-row" class="chips"></div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend class="field__label">肚子圖案</legend>
+          <div id="pattern-row" class="chips"></div>
+        </fieldset>
+      </div>
+    </div>
+    <div class="actions actions--end">
+      <button id="outfit-done" class="btn btn--primary" type="button">完成</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen screen--records" data-screen="records" hidden>
+  <div class="panel panel--wide">
+    <h2 class="panel__title">排行榜</h2>
+    <p class="records__wins" id="records-wins"></p>
+    <div class="tabs" id="records-tabs" role="tablist"></div>
+    <p class="records__medal" id="records-medal"></p>
+    <ol id="records-list" class="results"></ol>
+    <p class="panel__hint" id="records-empty" hidden>這張關卡還沒有紀錄，去跑一次吧！</p>
+    <div class="actions actions--end">
+      <button id="records-back" class="btn btn--ghost" type="button">返回</button>
+    </div>
+  </div>
 </section>
 
 <section class="screen screen--modes" data-screen="modes" hidden>
@@ -149,6 +189,10 @@ export const TEMPLATE = /* html */ `
       <span>在畫面左下角顯示幀數（FPS）</span>
     </label>
     <p class="panel__hint" id="gpu-name"></p>
+    <div class="setting setting--danger">
+      <button id="clear-records" class="btn btn--ghost btn--small" type="button">清除紀錄</button>
+      <span class="panel__hint">清除排行榜、獎牌與奪冠次數（造型與設定會保留）。</span>
+    </div>
     <div class="actions actions--end">
       <button id="settings-back" class="btn btn--primary" type="button">完成</button>
     </div>

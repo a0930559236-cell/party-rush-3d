@@ -25,14 +25,19 @@ describe("storage", () => {
   test("round-trips settings and profile", () => {
     const store = memoryStore()
     saveSettings({ quality: "low", muted: true, showFps: true, rivals: "easy" }, store)
-    saveProfile({ name: "小明", colorIndex: 3 }, store)
+    saveProfile({ name: "小明", colorIndex: 3, hat: "crown", pattern: "star" }, store)
     expect(loadSettings(store)).toEqual({
       quality: "low",
       muted: true,
       showFps: true,
       rivals: "easy",
     })
-    expect(loadProfile(store)).toEqual({ name: "小明", colorIndex: 3 })
+    expect(loadProfile(store)).toEqual({
+      name: "小明",
+      colorIndex: 3,
+      hat: "crown",
+      pattern: "star",
+    })
   })
 
   test("falls back to defaults on missing, broken or hostile data", () => {

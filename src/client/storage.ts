@@ -6,6 +6,7 @@
  * every write is best-effort.
  */
 
+import { HATS, type Hat, PATTERNS, type Pattern } from "../shared/cosmetics"
 import { RIVAL_STRENGTHS, type RivalStrength } from "../shared/npc"
 
 const PREFIX = "party-rush-3d:"
@@ -92,9 +93,15 @@ export function parseSettings(value: unknown): Settings | null {
   }
 }
 
-export type Profile = { readonly name: string; readonly colorIndex: number }
+/** The player's name and outfit (規劃書 4.2: the choice is remembered). */
+export type Profile = {
+  readonly name: string
+  readonly colorIndex: number
+  readonly hat: Hat
+  readonly pattern: Pattern
+}
 
-export const DEFAULT_PROFILE: Profile = { name: "", colorIndex: 0 }
+export const DEFAULT_PROFILE: Profile = { name: "", colorIndex: 0, hat: "none", pattern: "plain" }
 
 export function parseProfile(value: unknown): Profile | null {
   if (!isRecord(value)) return null
@@ -105,7 +112,12 @@ export function parseProfile(value: unknown): Profile | null {
     value.colorIndex >= 0
       ? value.colorIndex
       : 0
-  return { name, colorIndex }
+  return {
+    name,
+    colorIndex,
+    hat: HATS.find((hat) => hat === value.hat) ?? "none",
+    pattern: PATTERNS.find((pattern) => pattern === value.pattern) ?? "plain",
+  }
 }
 
 export const loadSettings = (store?: KeyValueStore | null): Settings =>
