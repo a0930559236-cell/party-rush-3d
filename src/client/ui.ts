@@ -425,6 +425,9 @@ export class Ui {
       element.hidden = true
       return
     }
+    // Called every simulation step during the countdown: only a new number
+    // may restart the pop animation, or the digit flickers 60 times a second.
+    if (!element.hidden && element.textContent === value) return
     element.hidden = false
     element.textContent = value
     element.classList.remove("countdown--pop")
