@@ -4,15 +4,26 @@
  */
 
 import { RUNNER_COLORS } from "../shared/course"
-import type { RaceResult, RoomPhase, RoomSnapshot } from "../shared/room"
+import type { Medal } from "../shared/medals"
+import { MEDAL_LABELS } from "../shared/medals"
+import type { RivalStrength } from "../shared/npc"
+import { RIVAL_STRENGTHS } from "../shared/npc"
+import type { RoomPhase, RoomSnapshot } from "../shared/room"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import type { Screen } from "./ui-template"
 import { escapeHtml, formatTime, query, SCREENS, TEMPLATE } from "./ui-template"
 
 export { formatTime, MissingElementError } from "./ui-template"
 
+/** The modes that start from the course-select screen. */
+export type CourseMode = "race" | "trial"
+
 export type UiHandlers = {
-  onPlaySolo(name: string, colorIndex: number, courseId: string): void
+  onPlaySolo(name: string, colorIndex: number, courseId: string, mode: CourseMode): void
+  onPlaySurvival(name: string, colorIndex: number): void
+  onRivalsChange(strength: RivalStrength): void
+  onRoundNext(): void
+  onRoundRetry(): void
   onPlayOnline(name: string, colorIndex: number, code: string | null): void
   onReady(ready: boolean): void
   onLeaveLobby(): void
@@ -42,7 +53,59 @@ export type UiOptions = {
   readonly courses: readonly CourseCard[]
 }
 
+/** One line of a results table. */
+export type ResultRow = {
+  readonly place: number
+  readonly name: string
+  /** Right-hand column: a time, a date… */
+  readonly detail: string
+  readonly self?: boolean
+  /** Small label after the name, e.g. 晉級 / 淘汰. */
+  readonly tag?: {
+    readonly text: string
+    readonly tone: "good" | "bad" | "gold" | "silver" | "bronze"
+  }
+}
+
+export type FinishView = {
+  readonly title: string
+  readonly timeMs: number
+  readonly note: string
+  readonly medal: Medal | null
+  /** Heading over the table; null hides it. */
+  readonly listTitle: string | null
+  readonly rows: readonly ResultRow[]
+}
+
+export type RoundView = {
+  readonly kicker: string
+  readonly title: string
+  readonly note: string
+  readonly rows: readonly ResultRow[]
+  /** Label of the main button (下一回合、觀戰下一回合、再玩一次…). */
+  readonly next: string
+  /** Offer 「重新挑戰」 as well (the player was knocked out). */
+  readonly retry: boolean
+}
+
+export type BannerTone = "good" | "bad" | "gold" | "plain"
+
+const COURSE_TITLES: Readonly<Record<CourseMode, string>> = {
+  race: "競速闖關：選擇關卡",
+  trial: "限時挑戰：選擇關卡",
+}
+
 const DEFAULT_NAME = "玩家"
+
+/** Scrolls a results table so the player's own row is in view (needs layout: call after show). */
+function revealSelf(list: HTMLElement): void {
+  const row = list.querySelector<HTMLElement>(".results__row--self")
+  if (row === null) {
+    list.scrollTop = 0
+    return
+  }
+  list.scrollTop = Math.max(0, row.offsetTop - (list.clientHeight - row.offsetHeight) / 2)
+}
 
 export class Ui {
   readonly canvas: HTMLCanvasElement
@@ -51,6 +114,8 @@ export class Ui {
   private colorIndex: number
   private hintTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private toastTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  private bannerTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  private courseMode: CourseMode = "race"
 
   constructor(root: HTMLElement, handlers: UiHandlers, options: UiOptions) {
     this.root = root
@@ -64,6 +129,7 @@ export class Ui {
     this.buildColorRow()
     this.buildCourseList(options.courses)
     this.setQualitySelection(options.settings.quality)
+    this.setRivalSelection(options.settings.rivals)
     query<HTMLInputElement>(root, "#fps-toggle").checked = options.settings.showFps
     this.setSoundLabel(options.settings.muted)
     this.wire()
@@ -107,9 +173,10 @@ export class Ui {
       card.className = "course-card"
       card.style.setProperty("--card-a", course.colors[0])
       card.style.setProperty("--card-b", course.colors[1])
-      card.innerHTML = `<span class="course-card__preview"><span class="course-card__index">${index + 1}</span></span><span class="course-card__name">${escapeHtml(course.name)}</span><span class="course-card__blurb">${escapeHtml(course.blurb)}</span>`
+      card.dataset.course = course.id
+      card.innerHTML = `<span class="course-card__preview"><span class="course-card__index">${index + 1}</span><span class="course-card__badge" hidden></span></span><span class="course-card__name">${escapeHtml(course.name)}</span><span class="course-card__blurb">${escapeHtml(course.blurb)}</span>`
       card.addEventListener("click", () => {
-        this.handlers.onPlaySolo(this.playerName, this.colorIndex, course.id)
+        this.handlers.onPlaySolo(this.playerName, this.colorIndex, course.id, this.courseMode)
       })
       list.append(card)
     })
@@ -123,10 +190,44 @@ export class Ui {
 
     query<HTMLButtonElement>(this.root, "#play-solo").addEventListener("click", () => {
       this.emitProfile()
-      this.show("courses")
+      this.show("modes")
     })
-    query<HTMLButtonElement>(this.root, "#courses-back").addEventListener("click", () =>
+    for (const card of this.root.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
+      card.addEventListener("click", () => {
+        const mode = card.dataset.mode
+        if (mode === "survival") {
+          this.handlers.onPlaySurvival(this.playerName, this.colorIndex)
+          return
+        }
+        this.courseMode = mode === "trial" ? "trial" : "race"
+        query<HTMLElement>(this.root, "#courses-title").textContent = COURSE_TITLES[this.courseMode]
+        this.root
+          .querySelector(".course-list")
+          ?.classList.toggle("course-list--trial", this.courseMode === "trial")
+        this.show("courses")
+      })
+    }
+    for (const option of this.root.querySelectorAll<HTMLButtonElement>("[data-rivals]")) {
+      option.addEventListener("click", () => {
+        const strength = RIVAL_STRENGTHS.find((s) => s === option.dataset.rivals) ?? "mixed"
+        this.setRivalSelection(strength)
+        this.handlers.onRivalsChange(strength)
+      })
+    }
+    query<HTMLButtonElement>(this.root, "#modes-back").addEventListener("click", () =>
       this.show("start"),
+    )
+    query<HTMLButtonElement>(this.root, "#courses-back").addEventListener("click", () =>
+      this.show("modes"),
+    )
+    query<HTMLButtonElement>(this.root, "#round-next").addEventListener("click", () =>
+      this.handlers.onRoundNext(),
+    )
+    query<HTMLButtonElement>(this.root, "#round-retry").addEventListener("click", () =>
+      this.handlers.onRoundRetry(),
+    )
+    query<HTMLButtonElement>(this.root, "#round-menu").addEventListener("click", () =>
+      this.handlers.onBackToMenu(),
     )
     query<HTMLButtonElement>(this.root, "#open-settings").addEventListener("click", () =>
       this.show("settings"),
@@ -198,6 +299,51 @@ export class Ui {
     for (const option of this.root.querySelectorAll<HTMLButtonElement>("[data-quality]")) {
       option.setAttribute("aria-pressed", String(option.dataset.quality === chosen))
     }
+  }
+
+  setRivalSelection(strength: RivalStrength): void {
+    for (const option of this.root.querySelectorAll<HTMLButtonElement>("[data-rivals]")) {
+      option.setAttribute("aria-pressed", String(option.dataset.rivals === strength))
+    }
+  }
+
+  /** Small text on a course card's preview (best medal and time); empty hides it. */
+  setCourseBadges(badges: Readonly<Record<string, string>>): void {
+    for (const card of this.root.querySelectorAll<HTMLElement>("[data-course]")) {
+      const badge = card.querySelector<HTMLElement>(".course-card__badge")
+      if (badge === null) continue
+      const text = badges[card.dataset.course ?? ""] ?? ""
+      badge.textContent = text
+      badge.hidden = text === ""
+    }
+  }
+
+  /** The full-screen word for a big moment: 晉級！、淘汰、冠軍！ */
+  banner(text: string, tone: BannerTone, durationMs = 1800): void {
+    const element = query<HTMLElement>(this.root, "#banner")
+    element.textContent = text
+    element.dataset.tone = tone
+    element.hidden = false
+    element.classList.remove("banner--pop")
+    void element.offsetWidth
+    element.classList.add("banner--pop")
+    if (this.bannerTimer !== null) globalThis.clearTimeout(this.bannerTimer)
+    this.bannerTimer = globalThis.setTimeout(() => {
+      element.hidden = true
+    }, durationMs)
+    this.announce(text)
+  }
+
+  hideBanner(): void {
+    if (this.bannerTimer !== null) globalThis.clearTimeout(this.bannerTimer)
+    query<HTMLElement>(this.root, "#banner").hidden = true
+  }
+
+  /** The line under the timer: tournament places, the medal in reach. */
+  setHudNote(text: string | null): void {
+    const element = query<HTMLElement>(this.root, "#hud-note")
+    element.hidden = text === null || text === ""
+    if (text !== null && element.textContent !== text) element.textContent = text
   }
 
   /** Shows the software-rendering warning on the start screen. */
@@ -308,19 +454,53 @@ export class Ui {
         : "把房號告訴朋友。所有人都按下準備後，比賽就會開始。"
   }
 
-  showFinish(timeMs: number, note: string, results: readonly RaceResult[]): void {
-    query<HTMLElement>(this.root, "#finish-time").textContent = formatTime(timeMs)
-    query<HTMLElement>(this.root, "#finish-note").textContent = note
+  showFinish(view: FinishView): void {
+    query<HTMLElement>(this.root, "#finish-title").textContent = view.title
+    query<HTMLElement>(this.root, "#finish-time").textContent = formatTime(view.timeMs)
+    query<HTMLElement>(this.root, "#finish-note").textContent = view.note
+    const medal = query<HTMLElement>(this.root, "#finish-medal")
+    medal.hidden = view.medal === null
+    if (view.medal !== null) {
+      medal.dataset.medal = view.medal
+      medal.textContent = MEDAL_LABELS[view.medal]
+    }
+    const listTitle = query<HTMLElement>(this.root, "#results-title")
+    listTitle.hidden = view.listTitle === null
+    listTitle.textContent = view.listTitle ?? ""
     const list = query<HTMLElement>(this.root, "#results")
+    this.fillRows(list, view.rows)
+    this.show("finish")
+    revealSelf(list)
+    this.announce(
+      `${view.title} 完成時間 ${formatTime(view.timeMs)}${view.medal === null ? "" : `，${MEDAL_LABELS[view.medal]}`}`,
+    )
+  }
+
+  showRound(view: RoundView): void {
+    query<HTMLElement>(this.root, "#round-kicker").textContent = view.kicker
+    query<HTMLElement>(this.root, "#round-title").textContent = view.title
+    query<HTMLElement>(this.root, "#round-note").textContent = view.note
+    query<HTMLElement>(this.root, "#round-next").textContent = view.next
+    query<HTMLElement>(this.root, "#round-retry").hidden = !view.retry
+    const list = query<HTMLElement>(this.root, "#round-results")
+    this.fillRows(list, view.rows)
+    this.show("round")
+    revealSelf(list)
+    this.announce(`${view.title}。${view.note}`)
+  }
+
+  private fillRows(list: HTMLElement, rows: readonly ResultRow[]): void {
     list.replaceChildren()
-    for (const result of results) {
+    for (const row of rows) {
       const item = document.createElement("li")
-      item.className = "results__row"
-      item.innerHTML = `<span class="results__place">${result.place}</span><span class="results__name">${escapeHtml(result.name)}</span><span class="results__time">${result.timeMs === null ? "—" : formatTime(result.timeMs)}</span>`
+      item.className = `results__row${row.self === true ? " results__row--self" : ""}`
+      const tag =
+        row.tag === undefined
+          ? ""
+          : `<span class="tag tag--${row.tag.tone}">${escapeHtml(row.tag.text)}</span>`
+      item.innerHTML = `<span class="results__place">${row.place}</span><span class="results__name">${escapeHtml(row.name)}${tag}</span><span class="results__time">${escapeHtml(row.detail)}</span>`
       list.append(item)
     }
-    this.show("finish")
-    this.announce(`完成時間 ${formatTime(timeMs)}`)
   }
 
   showError(message: string): void {

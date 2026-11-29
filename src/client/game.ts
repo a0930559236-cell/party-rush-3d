@@ -13,6 +13,11 @@ import { RUNNER } from "../shared/constants"
 import { COURSES, DEV_COURSES, RUNNER_COLORS, SUNRISE_SCRAMBLE } from "../shared/course"
 import { themeFor, themeOrDefault } from "../shared/course-themes"
 import { FallingTileClock } from "../shared/falling-tiles"
+import type { Medal } from "../shared/medals"
+import { MEDAL_LABELS, MEDALS, medalFor, medalInReach, targetsFor } from "../shared/medals"
+import { createNpcEntrants, RIVAL_FIELDS } from "../shared/npc"
+import { routeProgress } from "../shared/route-progress"
+import { isPlayer, TOURNAMENT_ROUNDS } from "../shared/tournament"
 import type {
   CourseDefinition,
   PlayerId,
@@ -34,6 +39,8 @@ import { Effects } from "./effects"
 import { FpsMeter } from "./fps-meter"
 import { FrameLoop } from "./frame-loop"
 import { InputSource } from "./input"
+import type { Leaderboard, RunOutcome } from "./leaderboard"
+import { loadLeaderboard, recordChampion, recordRun, saveLeaderboard, today } from "./leaderboard"
 import { LocalRunner } from "./local-runner"
 import { NpcPack } from "./npc-pack"
 import { PartyLink } from "./party-link"
@@ -48,21 +55,35 @@ import {
   rendererName,
 } from "./quality"
 import { RaceClock } from "./race-clock"
-import { RaceDirector } from "./race-director"
+import type { SoloField, SoloKind } from "./race-director"
+import { NO_RIVALS, RaceDirector } from "./race-director"
 import type { FeedbackPorts } from "./race-feedback"
 import { applyEvents } from "./race-feedback"
-import { localFinisherId, placementLabel, rankFinishers, recordBest } from "./race-results"
+import { localFinisherId, placementLabel, rankFinishers } from "./race-results"
 import { RemoteRunners } from "./remote-runners"
 import type { SceneKit } from "./scene-kit"
 import { createSceneKit } from "./scene-kit"
 import { multiplayerEnabled } from "./server-config"
 import type { QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
-import { Ui } from "./ui"
+import type { RoundSummary } from "./survival-run"
+import { SurvivalRun } from "./survival-run"
+import type { ResultRow, RoundView } from "./ui"
+import { formatTime, Ui } from "./ui"
 
 /** The benchmark measures the full field the plan targets: you plus 7. */
 const BENCH_NPC_COUNT = 7
 const PARTY_NPC_COUNT = 2
+/** Solo races and tournaments: you plus seven (規劃書 5.3). */
+const SOLO_RIVALS = 7
+/** The full-screen word stays up this long before the round table appears. */
+const ROUND_SCREEN_DELAY_MS = 1900
+/** After the player crosses the line, watch the others after this long. */
+const WATCH_OTHERS_AFTER_MS = 2200
+/** A spectator camera re-picks the leader at most this often. */
+const WATCH_REPICK_MS = 2500
+
+const randomSeed = (): number => Math.floor(Math.random() * 1_000_000)
 
 export class Game {
   private readonly ui: Ui
@@ -101,6 +122,15 @@ export class Game {
   private warming: Promise<void> | null = null
   /** Fly-over before a solo countdown; the countdown waits while it plays. */
   private intro: CourseIntro | null = null
+  /** The survival tournament in progress, if that is the mode being played. */
+  private survival: SurvivalRun | null = null
+  private tournamentSeed = 0
+  private roundTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  private board: Leaderboard = loadLeaderboard()
+  /** The racer a spectating camera follows, and when it was picked. */
+  private watching: RunnerSim | null = null
+  private watchPickAtMs = 0
+  private watchAfterMs = 0
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -117,13 +147,13 @@ export class Game {
     this.ui = new Ui(
       root,
       {
-        onPlaySolo: (name, colorIndex, courseId) => {
-          this.switchCourse(courseId)
-          this.director.startSolo(name, colorIndex)
-          // NPCs, labels and the course are all in the scene now.
-          void this.warmUp()
-          this.startIntro()
-        },
+        onPlaySolo: (name, colorIndex, courseId, mode) =>
+          this.playSolo(name, colorIndex, courseId, mode),
+        onPlaySurvival: (name, colorIndex) => this.startSurvival(name, colorIndex),
+        onRivalsChange: (rivals) => this.updateSettings({ rivals }),
+        onRoundNext: () => this.nextRound(),
+        onRoundRetry: () =>
+          this.startSurvival(this.director.playerName, this.director.currentColorIndex),
         onPlayOnline: (name, colorIndex, code) =>
           void this.director.startParty(name, colorIndex, code),
         onReady: (ready) => this.party.send({ type: "ready", ready }),
@@ -134,11 +164,19 @@ export class Game {
         },
         onRestart: () => {
           this.paused = false
-          this.director.restart()
+          this.clearRoundTimer()
+          if (this.survival !== null) {
+            this.startSurvival(this.director.playerName, this.director.currentColorIndex)
+            return
+          }
+          this.director.restart(this.fieldFor(this.director.soloKind))
+          this.updateHudNote()
         },
         onBackToMenu: () => {
           this.paused = false
+          this.leaveSolo()
           this.director.backToMenu()
+          this.refreshCourseBadges()
         },
         onToggleSound: (muted) => {
           this.audio.setMuted(muted)
@@ -213,6 +251,7 @@ export class Game {
     this.input.attach(this.ui.canvas)
     this.ui.canvas.addEventListener("pointerdown", () => this.intro?.skip())
     this.ui.show("start")
+    this.refreshCourseBadges()
     this.camera.snapTo(this.course.spawn, this.course.spawnYaw)
     installDebugApi({
       state: () => ({
@@ -226,6 +265,19 @@ export class Game {
         npcProgress: this.npcs.progress(),
         remoteProgress: this.remotes.progress(),
         room: this.roomCode,
+        screen: this.ui.currentScreen,
+        mode: this.director.currentMode === "party" ? "party" : this.director.soloKind,
+        course: this.course.id,
+        tournament:
+          this.survival === null
+            ? null
+            : {
+                round: this.survival.roundNumber,
+                over: this.survival.over,
+                playerRacing: this.survival.playerRacing,
+                verdict: this.survival.lastSummary?.verdict ?? null,
+                champion: this.survival.champion,
+              },
       }),
       autopilot: (enabled) => this.runner.setAutopilot(enabled),
     })
@@ -356,11 +408,277 @@ export class Game {
   }
 
   /** Solo races open with a fly-over of the course (skipped with reduced motion). */
-  private startIntro(): void {
+  private startIntro(title: string): void {
+    this.ui.toast(title)
     if (this.reducedMotion) return
     this.intro = new CourseIntro(this.course)
+  }
+
+  private courseTitle(): string {
     const number = this.courses.findIndex((course) => course.id === this.course.id) + 1
-    this.ui.toast(number > 0 ? `第 ${number} 關　${this.course.name}` : this.course.name)
+    return number > 0 ? `第 ${number} 關　${this.course.name}` : this.course.name
+  }
+
+  // ---- solo modes (規劃書 5.3) --------------------------------------------------
+
+  /** Seven rivals of the chosen strength for a race; nobody for a time trial. */
+  private fieldFor(kind: SoloKind): SoloField {
+    if (kind === "trial") return NO_RIVALS
+    const seed = randomSeed()
+    return {
+      seed,
+      rivals: createNpcEntrants(seed, SOLO_RIVALS, RIVAL_FIELDS[this.settings.rivals]),
+    }
+  }
+
+  private playSolo(name: string, colorIndex: number, courseId: string, kind: SoloKind): void {
+    this.leaveSolo()
+    this.switchCourse(courseId)
+    this.director.startSolo(name, colorIndex, kind, this.fieldFor(kind))
+    // NPCs, labels and the course are all in the scene now.
+    void this.warmUp()
+    const targets = kind === "trial" ? targetsFor(this.course.id) : null
+    this.startIntro(
+      targets === null
+        ? this.courseTitle()
+        : `限時挑戰　${this.course.name}　金牌 ${formatTime(targets.gold)}`,
+    )
+    this.updateHudNote()
+  }
+
+  /** Drops any tournament and spectating state (menu, another mode). */
+  private leaveSolo(): void {
+    this.clearRoundTimer()
+    this.ui.hideBanner()
+    this.survival = null
+    this.watching = null
+    this.runner.setActive(true)
+    this.ui.setHudNote(null)
+  }
+
+  private clearRoundTimer(): void {
+    if (this.roundTimer !== null) globalThis.clearTimeout(this.roundTimer)
+    this.roundTimer = null
+  }
+
+  private startSurvival(name: string, colorIndex: number): void {
+    this.leaveSolo()
+    this.tournamentSeed = randomSeed()
+    const rivals = createNpcEntrants(
+      this.tournamentSeed,
+      SOLO_RIVALS,
+      RIVAL_FIELDS[this.settings.rivals],
+    )
+    this.survival = new SurvivalRun({ name, colorIndex }, rivals)
+    this.beginRound()
+  }
+
+  private beginRound(): void {
+    const run = this.survival
+    const round = run?.round ?? null
+    if (run === null || round === null) return
+    this.clearRoundTimer()
+    this.ui.hideBanner()
+    run.beginRound()
+    this.watching = null
+    this.runner.setActive(run.playerRacing)
+    this.switchCourse(round.courseId)
+    this.director.startSolo(this.director.playerName, this.director.currentColorIndex, "survival", {
+      seed: this.tournamentSeed + run.roundNumber,
+      rivals: run.rivals(),
+    })
+    void this.warmUp()
+    const goal = run.isFinal ? "第一名奪冠" : `前 ${round.qualify} 名晉級`
+    this.startIntro(`${round.label}　${this.course.name}　${goal}`)
+    this.updateHudNote()
+  }
+
+  private nextRound(): void {
+    const run = this.survival
+    if (run === null) return
+    if (run.over) {
+      this.startSurvival(this.director.playerName, this.director.currentColorIndex)
+      return
+    }
+    this.beginRound()
+  }
+
+  /** The player crossed the line in a tournament: the round goes on for the others. */
+  private playerFinishedRound(run: SurvivalRun): void {
+    const through = run.playerFinish(this.clock.raceMs, this.npcs.finishedCount)
+    this.effects.finish(this.runner.sim.position)
+    this.audio.play("finish")
+    this.recordFinish(null)
+    this.watchAfterMs = performance.now() + WATCH_OTHERS_AFTER_MS
+    if (through && !run.isFinal) this.ui.banner("晉級！", "good")
+  }
+
+  /** Every step of a tournament round: HUD places, and the end of the round. */
+  private checkRound(run: SurvivalRun): void {
+    this.ui.setHudNote(run.hudNote(this.npcs.finishedCount, this.clock.raceMs))
+    const progress = routeProgress(this.course, this.runner.sim.position)
+    const summary = run.check(this.npcs.standings(), progress, this.clock.raceMs)
+    if (summary === null) return
+    this.clock.finish()
+    this.audio.stopMusic()
+    run.advance()
+    if (run.playerWon) {
+      this.board = recordChampion(this.board)
+      saveLeaderboard(this.board)
+    }
+    const { text, tone } = roundBanner(summary)
+    this.ui.banner(text, tone)
+    this.audio.play(summary.verdict === "eliminated" ? "hit" : "finish")
+    if (summary.verdict === "champion") this.effects.finish(this.runner.sim.position)
+    this.roundTimer = globalThis.setTimeout(() => {
+      this.roundTimer = null
+      this.ui.showRound(this.roundView(summary, run))
+    }, ROUND_SCREEN_DELAY_MS)
+  }
+
+  private roundView(summary: RoundSummary, run: SurvivalRun): RoundView {
+    const courseName = (id: string): string =>
+      this.courses.find((course) => course.id === id)?.name ?? id
+    const rows: ResultRow[] = summary.standings.map((standing) => ({
+      place: standing.place,
+      name: isPlayer(standing.entrant) ? `${standing.entrant.name}（你）` : standing.entrant.name,
+      detail: standing.timeMs === null ? "未完成" : formatTime(standing.timeMs),
+      self: isPlayer(standing.entrant),
+      ...roundTag(standing.place, standing.qualified, summary.final),
+    }))
+    const { round, playerPlace } = summary
+    const kicker = `${round.label}・${courseName(round.courseId)}`
+    const timeout = summary.timedOut ? "時間到，依目前位置排名。" : ""
+    const next = TOURNAMENT_ROUNDS[TOURNAMENT_ROUNDS.indexOf(round) + 1]
+    const nextLine =
+      next === undefined
+        ? ""
+        : next.qualify === 1
+          ? `決賽「${courseName(next.courseId)}」，第一個到終點的人奪冠。`
+          : `下一回合「${courseName(next.courseId)}」，前 ${next.qualify} 名晉級。`
+    const champion = run.champion ?? ""
+    switch (summary.verdict) {
+      case "qualified":
+        return {
+          kicker,
+          title: "晉級！",
+          note: `${timeout}你拿到第 ${playerPlace} 名。${nextLine}`,
+          rows,
+          next: next?.qualify === 1 ? "進入決賽" : "下一回合",
+          retry: false,
+        }
+      case "eliminated":
+        return {
+          kicker,
+          title: "淘汰",
+          note: `${timeout}你拿到第 ${playerPlace} 名，前 ${round.qualify} 名才能晉級。可以觀戰到最後，或重新挑戰。`,
+          rows,
+          next: "觀戰到最後",
+          retry: true,
+        }
+      case "champion":
+        return {
+          kicker,
+          title: "你是冠軍！",
+          note: `${timeout}連闖三關拿下冠軍！這是你第 ${this.board.championships} 次奪冠。`,
+          rows,
+          next: "再玩一次",
+          retry: false,
+        }
+      case "finalist":
+        return {
+          kicker,
+          title: `冠軍：${champion}`,
+          note: `${timeout}你在決賽拿到第 ${playerPlace} 名，差一點就奪冠了！`,
+          rows,
+          next: "再玩一次",
+          retry: false,
+        }
+      case "spectator":
+        return summary.final
+          ? {
+              kicker,
+              title: `冠軍：${champion}`,
+              note: `${timeout}淘汰賽結束。`,
+              rows,
+              next: "再玩一次",
+              retry: false,
+            }
+          : {
+              kicker,
+              title: `${round.label}結束`,
+              note: `${timeout}${nextLine}`,
+              rows,
+              next: "觀看下一回合",
+              retry: true,
+            }
+      default:
+        return summary.verdict
+    }
+  }
+
+  /** The line under the timer: tournament places, or the medal still in reach. */
+  private updateHudNote(): void {
+    if (this.survival !== null) {
+      this.ui.setHudNote(this.survival.hudNote(this.npcs.finishedCount, this.clock.raceMs))
+      return
+    }
+    if (this.director.currentMode !== "solo" || this.director.soloKind !== "trial") {
+      this.ui.setHudNote(null)
+      return
+    }
+    const reach = medalInReach(this.course.id, this.clock.raceMs)
+    this.ui.setHudNote(
+      reach === null
+        ? "衝向終點！"
+        : `${MEDAL_LABELS[reach.medal]}目標 ${formatTime(reach.targetMs)}`,
+    )
+  }
+
+  /** Writes a finished run to the leaderboard. */
+  private recordFinish(medal: Medal | null): RunOutcome {
+    const outcome = recordRun(this.board, this.course.id, {
+      timeMs: Math.round(this.clock.raceMs),
+      date: today(),
+      medal,
+    })
+    this.board = outcome.board
+    saveLeaderboard(this.board)
+    return outcome
+  }
+
+  /** Time-trial cards show the best medal and time on each course. */
+  private refreshCourseBadges(): void {
+    const badges: Record<string, string> = {}
+    for (const course of this.courses) {
+      const best = this.board.courses[course.id]?.[0]
+      const medal = this.board.medals[course.id]
+      if (best === undefined) continue
+      badges[course.id] =
+        `${medal === undefined ? "" : `${MEDAL_LABELS[medal]} `}${formatTime(best.timeMs)}`
+    }
+    this.ui.setCourseBadges(badges)
+  }
+
+  /**
+   * Whom the camera follows: the player, or — once they are out of the
+   * tournament or home for this round — whoever leads the racers still running.
+   */
+  private followTarget(nowMs: number): RunnerSim {
+    const run = this.survival
+    const watchOthers =
+      run !== null &&
+      this.npcs.size > 0 &&
+      (!this.runner.active || (run.playerFinished && nowMs >= this.watchAfterMs))
+    if (!watchOthers) {
+      this.watching = null
+      return this.runner.sim
+    }
+    if (this.watching === null || nowMs >= this.watchPickAtMs) {
+      this.watching = this.npcs.leader() ?? this.runner.sim
+      this.watchPickAtMs = nowMs + WATCH_REPICK_MS
+    }
+    return this.watching
   }
 
   /** Camera pose for the intro this frame, or null when no intro is playing. */
@@ -444,18 +762,26 @@ export class Game {
       this.audio.play("go")
       globalThis.setTimeout(() => this.ui.setCountdown(null), 450)
     }
-    if (this.clock.phase === "racing") this.ui.setTimer(this.clock.raceMs)
+    const run = this.survival
+    const playerHome = run?.playerFinished === true
+    if (this.clock.phase === "racing" && !playerHome) this.ui.setTimer(this.clock.raceMs)
 
     const locked = this.clock.locked
-    const manual = this.input.sample(this.orbit.yaw, locked)
-    if (!locked || this.runner.autopilotActive) {
+    // A player who is home stands still while the rest of the field races on.
+    const playerLocked = locked || playerHome
+    const manual = this.input.sample(this.orbit.yaw, playerLocked)
+    const active = this.runner.active
+    // The QA autopilot obeys the same lock, so its times are real race times.
+    if (active && !playerLocked) {
       const events = this.runner.step(world, this.clock.worldTimeSec, dt, manual)
       this.animatePads(events)
-      if (applyEvents(events, this.ports, true).finished && this.clock.phase === "racing")
-        this.finishRace()
+      if (applyEvents(events, this.ports, true).finished && this.clock.phase === "racing") {
+        if (run === null) this.finishRace()
+        else this.playerFinishedRound(run)
+      }
     }
 
-    if (this.input.consumeRespawn() && this.clock.phase === "racing") {
+    if (this.input.consumeRespawn() && this.clock.phase === "racing" && active && !playerHome) {
       this.runner.respawn()
       this.effects.respawn(this.runner.sim.position)
       this.audio.play("respawn")
@@ -469,9 +795,14 @@ export class Game {
       },
     )
     if (this.clock.phase === "racing")
-      this.touchTiles(world, [this.runner.sim, ...this.npcs.sims()])
+      this.touchTiles(world, active ? [this.runner.sim, ...this.npcs.sims()] : this.npcs.sims())
 
-    runCrowdPass(this.runner.sim, this.npcs, this.remotes, this.ports)
+    runCrowdPass(active ? this.runner.sim : null, this.npcs, this.remotes, this.ports)
+
+    if (this.clock.phase === "racing") {
+      if (run !== null) this.checkRound(run)
+      else if (this.director.soloKind === "trial") this.updateHudNote()
+    }
   }
 
   private finishRace(): void {
@@ -484,19 +815,52 @@ export class Game {
   }
 
   private showFinishScreen(): void {
-    const best = recordBest(this.clock.raceMs, globalThis.localStorage)
+    const timeMs = Math.round(this.clock.raceMs)
+    const trial = this.director.currentMode === "solo" && this.director.soloKind === "trial"
+    const medal = trial ? medalFor(this.course.id, timeMs) : null
+    const outcome = this.recordFinish(medal)
+    this.refreshCourseBadges()
+    if (trial) {
+      const runs = this.board.courses[this.course.id] ?? []
+      this.ui.showFinish({
+        title: medal === null ? "抵達終點！" : `拿到${MEDAL_LABELS[medal]}！`,
+        timeMs,
+        note: medalHint(this.course.id, timeMs, medal, outcome),
+        medal,
+        listTitle: `${this.course.name}　最佳紀錄`,
+        rows: runs.map((record, index) => ({
+          place: index + 1,
+          name: formatTime(record.timeMs),
+          detail: record.date,
+          self: index + 1 === outcome.rank,
+          ...(record.medal === null
+            ? {}
+            : { tag: { text: MEDAL_LABELS[record.medal], tone: record.medal } }),
+        })),
+      })
+      return
+    }
     const results =
       this.director.raceResults.length > 0
         ? this.director.raceResults
         : rankFinishers([
-            {
-              id: localFinisherId(0),
-              name: this.director.playerName,
-              timeMs: Math.round(this.clock.raceMs),
-            },
+            { id: localFinisherId(0), name: this.director.playerName, timeMs },
             ...this.npcs.finishers(1),
           ])
-    this.ui.showFinish(this.clock.raceMs, best.note, results)
+    const selfIds = new Set<string>([String(localFinisherId(0)), String(this.selfId ?? "")])
+    this.ui.showFinish({
+      title: "抵達終點！",
+      timeMs,
+      note: bestNote(timeMs, outcome),
+      medal: null,
+      listTitle: null,
+      rows: results.map((result) => ({
+        place: result.place,
+        name: result.name,
+        detail: result.timeMs === null ? "—" : formatTime(result.timeMs),
+        self: selfIds.has(String(result.id)),
+      })),
+    })
   }
 
   private trackFrameRate(dt: number): void {
@@ -525,7 +889,7 @@ export class Game {
     this.remotes.render(nowMs, dt)
     this.effects.update(dt)
 
-    const sim = this.runner.sim
+    const sim = this.followTarget(nowMs)
     this.orbit = updateOrbit(this.orbit, this.input.takeOrbitDelta(), sim.velocity, dt)
     const pose = this.warming === null ? this.flyIntro(dt) : null
     const focus = pose ?? sim.position
@@ -537,11 +901,7 @@ export class Game {
     this.kit.sun.target.position.set(focus.x, 0, focus.z)
     this.kit.sun.target.updateMatrixWorld()
 
-    if (this.clock.phase === "racing") {
-      this.ui.setPlace(
-        placementLabel(sim.position.z, [...this.npcs.progress(), ...this.remotes.progress()]),
-      )
-    }
+    if (this.clock.phase === "racing") this.updatePlace()
     if (this.director.currentMode === "party" && this.clock.phase === "racing") {
       this.party.sendState(nowMs, {
         type: "state",
@@ -555,7 +915,32 @@ export class Game {
     if (this.warming === null) this.kit.render()
   }
 
+  /** "第 3 名 / 8" by distance along the route; hidden while only watching. */
+  private updatePlace(): void {
+    if (this.survival?.playerFinished === true) return
+    if (!this.runner.active) {
+      this.ui.setPlace("")
+      return
+    }
+    if (this.director.currentMode === "party") {
+      this.ui.setPlace(
+        placementLabel(this.runner.sim.position.z, [
+          ...this.npcs.progress(),
+          ...this.remotes.progress(),
+        ]),
+      )
+      return
+    }
+    this.ui.setPlace(
+      placementLabel(
+        routeProgress(this.course, this.runner.sim.position),
+        this.npcs.routeProgress(),
+      ),
+    )
+  }
+
   dispose(): void {
+    this.clearRoundTimer()
     this.loop.stop()
     globalThis.removeEventListener("keydown", this.onKeyDown)
     this.input.detach(this.ui.canvas)
@@ -568,4 +953,63 @@ export class Game {
     this.courseView.dispose()
     this.kit.dispose()
   }
+}
+
+/** The full-screen word when a tournament round ends (規劃書 4.3). */
+function roundBanner(summary: RoundSummary): {
+  readonly text: string
+  readonly tone: "good" | "bad" | "gold" | "plain"
+} {
+  switch (summary.verdict) {
+    case "qualified":
+      return { text: "晉級！", tone: "good" }
+    case "eliminated":
+      return { text: "淘汰", tone: "bad" }
+    case "champion":
+      return { text: "冠軍！", tone: "gold" }
+    case "finalist":
+      return { text: "比賽結束", tone: "plain" }
+    case "spectator":
+      return summary.timedOut
+        ? { text: "時間到！", tone: "plain" }
+        : { text: summary.final ? "比賽結束" : "名額已滿", tone: "plain" }
+    default:
+      return summary.verdict
+  }
+}
+
+/** 晉級 / 淘汰 in the early rounds; the final names its top three instead. */
+function roundTag(place: number, qualified: boolean, final: boolean): Pick<ResultRow, "tag"> {
+  if (!final)
+    return { tag: qualified ? { text: "晉級", tone: "good" } : { text: "淘汰", tone: "bad" } }
+  if (place === 1) return { tag: { text: "冠軍", tone: "gold" } }
+  if (place === 2) return { tag: { text: "亞軍", tone: "silver" } }
+  if (place === 3) return { tag: { text: "季軍", tone: "bronze" } }
+  return {}
+}
+
+/** Race finish note: how the time compares with this course's records. */
+function bestNote(timeMs: number, outcome: RunOutcome): string {
+  const previous = outcome.previousBestMs
+  if (previous === null) return "已記錄這張關卡的第一筆成績，下次挑戰更快吧！"
+  if (outcome.rank === 1) return `刷新這關的最佳紀錄，快了 ${formatTime(previous - timeMs)}！`
+  const rank = outcome.rank === null ? "" : `（這次排第 ${outcome.rank}）`
+  return `這關的最佳紀錄：${formatTime(previous)}${rank}`
+}
+
+/** Time-trial note: the medal earned and how far off the next one was. */
+function medalHint(
+  courseId: string,
+  timeMs: number,
+  medal: Medal | null,
+  outcome: RunOutcome,
+): string {
+  const targets = targetsFor(courseId)
+  const best = outcome.rank === 1 && outcome.previousBestMs !== null ? "刷新最佳紀錄！" : ""
+  if (medal === "gold") return `${best}最高等級的金牌，太厲害了！`
+  const better = MEDALS[medal === null ? MEDALS.length - 1 : MEDALS.indexOf(medal) - 1]
+  if (targets === null || better === undefined) return best
+  const gap = ((timeMs - targets[better]) / 1000).toFixed(1)
+  const first = outcome.newMedal && medal !== null ? `第一次在這關拿到${MEDAL_LABELS[medal]}！` : ""
+  return `${best}${first}再快 ${gap} 秒就能拿到${MEDAL_LABELS[better]}。`
 }

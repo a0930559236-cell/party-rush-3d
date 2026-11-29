@@ -6,6 +6,8 @@
  * every write is best-effort.
  */
 
+import { RIVAL_STRENGTHS, type RivalStrength } from "../shared/npc"
+
 const PREFIX = "party-rush-3d:"
 
 export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">
@@ -68,9 +70,16 @@ export type Settings = {
   readonly quality: QualityLevel | null // null = pick automatically for this device
   readonly muted: boolean
   readonly showFps: boolean
+  /** How strong the seven computer rivals are in solo races and tournaments. */
+  readonly rivals: RivalStrength
 }
 
-export const DEFAULT_SETTINGS: Settings = { quality: null, muted: false, showFps: false }
+export const DEFAULT_SETTINGS: Settings = {
+  quality: null,
+  muted: false,
+  showFps: false,
+  rivals: "mixed",
+}
 
 export function parseSettings(value: unknown): Settings | null {
   if (!isRecord(value)) return null
@@ -79,6 +88,7 @@ export function parseSettings(value: unknown): Settings | null {
     quality,
     muted: value.muted === true,
     showFps: value.showFps === true,
+    rivals: RIVAL_STRENGTHS.find((strength) => strength === value.rivals) ?? "mixed",
   }
 }
 

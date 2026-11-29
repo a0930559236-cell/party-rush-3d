@@ -9,9 +9,10 @@ import type * as THREE from "three"
 import { RUNNER } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
 import type { CrowdBody } from "../shared/crowd"
-import type { NpcDifficulty, NpcRacer } from "../shared/npc"
-import { createNpcRacers, npcInput, updateNpcProgress } from "../shared/npc"
+import type { NpcDifficulty, NpcEntrant, NpcRacer } from "../shared/npc"
+import { createNpcRacers, createNpcRacersFor, npcInput, updateNpcProgress } from "../shared/npc"
 import { createRunner, respawnRunner, stepRunner } from "../shared/player"
+import { routeProgress } from "../shared/route-progress"
 import type {
   CheckpointIndex,
   CourseDefinition,
@@ -84,30 +85,83 @@ export class NpcPack {
     return this.entries.map((entry) => entry.sim.position.z)
   }
 
+  /** A seeded pack (multiplayer and the benchmark use this). */
   spawn(
     seed: number,
     count: number,
     difficulty: NpcDifficulty | readonly NpcDifficulty[] = "normal",
   ): void {
+    this.place(createNpcRacers(this.course, seed, count, difficulty))
+  }
+
+  /** Known rivals — a tournament keeps the same racers from round to round. */
+  spawnEntrants(seed: number, entrants: readonly NpcEntrant[]): void {
+    this.place(createNpcRacersFor(this.course, seed, entrants))
+  }
+
+  private place(racers: readonly NpcRacer[]): void {
     this.dispose()
-    for (const racer of createNpcRacers(this.course, seed, count, difficulty)) {
-      const spawn = startOffset(this.course.spawn, racer.colorIndex)
+    racers.forEach((racer, slot) => {
       const view = new RunnerView(
         RUNNER_COLORS[racer.colorIndex % RUNNER_COLORS.length] ?? "#5CC9F5",
         racer.name,
       )
       this.scene.add(view.group)
-      this.entries.push({ racer, sim: createRunner(spawn, this.course.spawnYaw), view })
+      const sim = createRunner(startOffset(this.course.spawn, slot), this.course.spawnYaw)
+      this.entries.push({ racer, sim, view })
+    })
+  }
+
+  /** How many NPCs have crossed the finish line this race. */
+  get finishedCount(): number {
+    return this.entries.filter((entry) => entry.racer.finishedAtMs !== null).length
+  }
+
+  /** Each NPC's finish time and distance along the route, for scoring a round. */
+  standings(): readonly {
+    readonly id: string
+    readonly finishedMs: number | null
+    readonly progress: number
+  }[] {
+    return this.entries.map((entry) => ({
+      id: String(entry.racer.id),
+      finishedMs: entry.racer.finishedAtMs === null ? null : Math.round(entry.racer.finishedAtMs),
+      progress: routeProgress(this.course, entry.sim.position),
+    }))
+  }
+
+  /** Route distance of every NPC, for the live placement label. */
+  routeProgress(): number[] {
+    return this.entries.map((entry) => routeProgress(this.course, entry.sim.position))
+  }
+
+  /**
+   * The NPC a spectator should watch: the leader among those still racing
+   * (once everyone is home, the first of the pack). Null for an empty pack.
+   */
+  leader(): RunnerSim | null {
+    let best: NpcEntry | null = null
+    let bestProgress = Number.NEGATIVE_INFINITY
+    for (const entry of this.entries) {
+      if (entry.racer.finishedAtMs !== null) continue
+      const progress = routeProgress(this.course, entry.sim.position)
+      if (progress > bestProgress) {
+        best = entry
+        bestProgress = progress
+      }
     }
+    return (best ?? this.entries[0])?.sim ?? null
   }
 
   reset(checkpoint: CheckpointIndex): void {
-    for (const entry of this.entries) {
-      respawnRunner(entry.sim, startOffset(this.course.spawn, entry.racer.colorIndex))
+    this.entries.forEach((entry, slot) => {
+      respawnRunner(entry.sim, startOffset(this.course.spawn, slot))
       entry.sim.checkpoint = checkpoint
       entry.racer.waypointIndex = 0
       entry.racer.finishedAtMs = null
-    }
+      entry.racer.holdSec = 0
+      entry.racer.reactionTimer = 0
+    })
   }
 
   /** Advances every racer one fixed step. `locked` freezes them during the countdown. */

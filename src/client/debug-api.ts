@@ -20,6 +20,18 @@ export type WobbleSnapshot = {
   /** Forward position of each remote runner, for verifying the relay. */
   readonly remoteProgress: readonly number[]
   readonly room: string | null
+  /** The overlay screen showing (null: none). */
+  readonly screen: string | null
+  /** party, or the solo mode: race / survival / trial. */
+  readonly mode: string
+  readonly course: string
+  readonly tournament: {
+    readonly round: number
+    readonly over: boolean
+    readonly playerRacing: boolean
+    readonly verdict: string | null
+    readonly champion: string | null
+  } | null
 }
 
 export type WobbleDebugApi = {

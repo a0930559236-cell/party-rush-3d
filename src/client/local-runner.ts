@@ -28,6 +28,7 @@ export class LocalRunner {
   private course: CourseDefinition
   private view: RunnerView
   private pilot: NpcRacer | null = null
+  private racing = true
 
   constructor(scene: THREE.Scene, course: CourseDefinition, color: string) {
     this.scene = scene
@@ -39,6 +40,19 @@ export class LocalRunner {
 
   get autopilotActive(): boolean {
     return this.pilot !== null
+  }
+
+  /**
+   * False while the player only watches (knocked out of a tournament): the
+   * runner is hidden and the game neither steps it nor lets it touch anything.
+   */
+  get active(): boolean {
+    return this.racing
+  }
+
+  setActive(active: boolean): void {
+    this.racing = active
+    this.view.group.visible = active
   }
 
   setAutopilot(enabled: boolean): void {
@@ -55,6 +69,7 @@ export class LocalRunner {
     this.scene.remove(this.view.group)
     this.view.dispose()
     this.view = new RunnerView(color)
+    this.view.group.visible = this.racing
     this.scene.add(this.view.group)
   }
 

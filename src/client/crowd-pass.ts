@@ -19,19 +19,25 @@ import type { RemoteRunners } from "./remote-runners"
 /** Stable id for the local runner inside the crowd solver. */
 export const SELF_BODY_ID = "self"
 
+/** `sim` is null while the player only spectates: the pack still jostles itself. */
 export function runCrowdPass(
-  sim: RunnerSim,
+  sim: RunnerSim | null,
   npcs: NpcPack,
   remotes: RemoteRunners,
   ports: FeedbackPorts,
 ): void {
-  const self: CrowdBody = {
-    id: SELF_BODY_ID,
-    radius: RUNNER.radius,
-    position: sim.position,
-    velocity: sim.velocity,
-    movable: true,
-  }
-  const bumps = resolveCrowd([self, ...npcs.bodies(), ...remotes.bodies()])
+  const self: CrowdBody[] =
+    sim === null
+      ? []
+      : [
+          {
+            id: SELF_BODY_ID,
+            radius: RUNNER.radius,
+            position: sim.position,
+            velocity: sim.velocity,
+            movable: true,
+          },
+        ]
+  const bumps = resolveCrowd([...self, ...npcs.bodies(), ...remotes.bodies()])
   if (bumps.length > 0) applyCrowdBumps(bumps, ports, SELF_BODY_ID)
 }

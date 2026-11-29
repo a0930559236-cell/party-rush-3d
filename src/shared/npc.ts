@@ -93,6 +93,26 @@ export const NPC_PROFILES: Readonly<Record<NpcDifficulty, NpcProfile>> = {
   },
 }
 
+/**
+ * The seven rivals of a solo race or a tournament (規劃書 5.4: a mix spreads
+ * the pack). 「標準」 is the default; 「輕鬆」 is for showing the game to an
+ * audience, so the presenter is not knocked out in the first round (規劃書 10).
+ */
+export const RIVAL_STRENGTHS = ["easy", "mixed", "hard"] as const
+export type RivalStrength = (typeof RIVAL_STRENGTHS)[number]
+
+export const RIVAL_STRENGTH_LABELS: Readonly<Record<RivalStrength, string>> = {
+  easy: "輕鬆",
+  mixed: "標準",
+  hard: "激烈",
+}
+
+export const RIVAL_FIELDS: Readonly<Record<RivalStrength, readonly NpcDifficulty[]>> = {
+  easy: ["easy", "normal", "easy", "easy", "normal", "easy", "easy"],
+  mixed: ["hard", "normal", "easy", "normal", "hard", "easy", "normal"],
+  hard: ["hard", "hard", "normal", "hard", "hard", "normal", "hard"],
+}
+
 export type NpcRacer = {
   readonly id: PlayerId
   readonly name: string
@@ -148,11 +168,79 @@ const shuffle = (items: readonly string[], rng: Rng): string[] => {
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max)
 
+/** Who an NPC is, independent of the course: kept across tournament rounds. */
+export type NpcEntrant = {
+  readonly id: PlayerId
+  readonly name: string
+  readonly colorIndex: number
+  readonly difficulty: NpcDifficulty
+}
+
+const levelAt = (difficulty: NpcDifficulty | readonly NpcDifficulty[], i: number): NpcDifficulty =>
+  typeof difficulty === "string" ? difficulty : (difficulty[i % difficulty.length] ?? "normal")
+
+/** Names drawn without repetition; past the pool, later cycles get a numeric suffix. */
+function entrantsFrom(
+  rng: Rng,
+  count: number,
+  difficulty: NpcDifficulty | readonly NpcDifficulty[],
+): NpcEntrant[] {
+  const names = shuffle(NPC_NAMES, rng)
+  const entrants: NpcEntrant[] = []
+  for (let i = 0; i < count; i++) {
+    const cycle = Math.floor(i / names.length)
+    const base = names[i % names.length] ?? `Racer ${i + 1}`
+    entrants.push({
+      id: asPlayerId(`npc-${i}`),
+      name: cycle === 0 ? base : `${base} ${cycle + 1}`,
+      colorIndex: i,
+      difficulty: levelAt(difficulty, i),
+    })
+  }
+  return entrants
+}
+
+function racersFrom(rng: Rng, entrants: readonly NpcEntrant[]): NpcRacer[] {
+  return entrants.map((entrant) => {
+    const profile = NPC_PROFILES[entrant.difficulty]
+    return {
+      ...entrant,
+      skill: randomRange(rng, profile.minSkill, profile.maxSkill),
+      waypointIndex: 0,
+      reactionTimer: 0,
+      wobblePhase: randomRange(rng, 0, Math.PI * 2),
+      holdSec: 0,
+      finishedAtMs: null,
+    }
+  })
+}
+
+/**
+ * A field of opponents for a tournament or a solo race: names and colours
+ * depend only on the seed, so the same rivals can race several courses.
+ */
+export function createNpcEntrants(
+  seed: number,
+  count: number,
+  difficulty: NpcDifficulty | readonly NpcDifficulty[] = "normal",
+): NpcEntrant[] {
+  return entrantsFrom(mulberry32(seed >>> 0), count, difficulty)
+}
+
+/** Racers for known entrants on one course; skill and wobble are seeded per course. */
+export function createNpcRacersFor(
+  course: CourseDefinition,
+  seed: number,
+  entrants: readonly NpcEntrant[],
+): NpcRacer[] {
+  return racersFrom(mulberry32((seed ^ hashString(course.id)) >>> 0), entrants)
+}
+
 /**
  * Build `count` racers deterministically from `seed` (mixed with the course
- * id so different courses field different packs from the same seed). Names
- * are drawn from a seeded shuffle of `NPC_NAMES` without repetition; when
- * `count` exceeds the pool, later cycles get a numeric suffix.
+ * id so different courses field different packs from the same seed). This is
+ * the multiplayer path: every client calls it with the room's seed, so the
+ * draw order (names first, then skill and wobble per racer) must not change.
  */
 export function createNpcRacers(
   course: CourseDefinition,
@@ -161,28 +249,7 @@ export function createNpcRacers(
   difficulty: NpcDifficulty | readonly NpcDifficulty[] = "normal",
 ): NpcRacer[] {
   const rng = mulberry32((seed ^ hashString(course.id)) >>> 0)
-  const names = shuffle(NPC_NAMES, rng)
-  const racers: NpcRacer[] = []
-  for (let i = 0; i < count; i++) {
-    const cycle = Math.floor(i / names.length)
-    const base = names[i % names.length] ?? `Racer ${i + 1}`
-    const level: NpcDifficulty =
-      typeof difficulty === "string" ? difficulty : (difficulty[i % difficulty.length] ?? "normal")
-    const profile = NPC_PROFILES[level]
-    racers.push({
-      id: asPlayerId(`npc-${i}`),
-      name: cycle === 0 ? base : `${base} ${cycle + 1}`,
-      colorIndex: i,
-      difficulty: level,
-      skill: randomRange(rng, profile.minSkill, profile.maxSkill),
-      waypointIndex: 0,
-      reactionTimer: 0,
-      wobblePhase: randomRange(rng, 0, Math.PI * 2),
-      holdSec: 0,
-      finishedAtMs: null,
-    })
-  }
-  return racers
+  return racersFrom(rng, entrantsFrom(rng, count, difficulty))
 }
 
 /** True when the current target warrants a jump (ledge above, or gap ahead). */

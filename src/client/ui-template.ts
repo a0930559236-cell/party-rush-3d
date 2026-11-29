@@ -2,12 +2,14 @@
 
 export const SCREENS = [
   "start",
+  "modes",
   "courses",
   "settings",
   "lobby",
   "hud",
   "pause",
   "finish",
+  "round",
   "error",
 ] as const
 export type Screen = (typeof SCREENS)[number]
@@ -85,9 +87,43 @@ export const TEMPLATE = /* html */ `
   <button id="sound-toggle" class="sound" type="button" aria-pressed="false">音效：開</button>
 </section>
 
+<section class="screen screen--modes" data-screen="modes" hidden>
+  <div class="panel panel--wide">
+    <h2 class="panel__title">選擇模式</h2>
+    <div class="mode-list">
+      <button type="button" class="mode-card mode-card--survival" data-mode="survival">
+        <span class="mode-card__name">生存淘汰</span>
+        <span class="mode-card__blurb">8 人連闖三關，每回合淘汰最後幾名，撐到最後的就是冠軍。</span>
+        <span class="mode-card__rule">8 → 6 → 4 → 冠軍</span>
+      </button>
+      <button type="button" class="mode-card mode-card--race" data-mode="race">
+        <span class="mode-card__name">競速闖關</span>
+        <span class="mode-card__blurb">選一張關卡，和 7 名電腦對手比誰先到終點。</span>
+        <span class="mode-card__rule">自選關卡</span>
+      </button>
+      <button type="button" class="mode-card mode-card--trial" data-mode="trial">
+        <span class="mode-card__name">限時挑戰</span>
+        <span class="mode-card__blurb">沒有對手，只跟時間比賽，依成績拿金、銀、銅牌。</span>
+        <span class="mode-card__rule">挑戰金牌</span>
+      </button>
+    </div>
+    <fieldset class="setting setting--rivals">
+      <legend class="field__label">電腦對手強度</legend>
+      <div class="segmented" id="rival-options">
+        <button type="button" class="segmented__item" data-rivals="easy">輕鬆</button>
+        <button type="button" class="segmented__item" data-rivals="mixed">標準</button>
+        <button type="button" class="segmented__item" data-rivals="hard">激烈</button>
+      </div>
+    </fieldset>
+    <div class="actions actions--end">
+      <button id="modes-back" class="btn btn--ghost" type="button">返回</button>
+    </div>
+  </div>
+</section>
+
 <section class="screen screen--courses" data-screen="courses" hidden>
   <div class="panel panel--wide">
-    <h2 class="panel__title">選擇關卡</h2>
+    <h2 class="panel__title" id="courses-title">選擇關卡</h2>
     <div id="course-list" class="course-list"></div>
     <div class="actions actions--end">
       <button id="courses-back" class="btn btn--ghost" type="button">返回</button>
@@ -137,6 +173,7 @@ export const TEMPLATE = /* html */ `
     <div class="hud__timer" id="timer">00:00.000</div>
     <div class="hud__pips" id="pips" aria-label="檢查點"></div>
     <div class="hud__place" id="place"></div>
+    <div class="hud__note" id="hud-note" hidden></div>
   </div>
   <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> 移動 <kbd>空白鍵</kbd> 跳躍 <kbd>Shift</kbd> 飛撲 <kbd>R</kbd> 回檢查點 <kbd>Esc</kbd> 暫停</div>
   <div class="countdown" id="countdown" hidden></div>
@@ -156,12 +193,28 @@ export const TEMPLATE = /* html */ `
 <section class="screen screen--finish" data-screen="finish" hidden>
   <div class="panel panel--finish">
     <h2 class="panel__title" id="finish-title">抵達終點！</h2>
+    <p class="medal" id="finish-medal" hidden></p>
     <p class="finish-time" id="finish-time">00:00.000</p>
     <p class="finish-note" id="finish-note"></p>
+    <h3 class="results__title" id="results-title" hidden></h3>
     <ol id="results" class="results"></ol>
     <div class="actions">
       <button id="restart-btn" class="btn btn--primary" type="button">再玩一次</button>
       <button id="menu-btn" class="btn btn--ghost" type="button">回主選單</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen screen--round" data-screen="round" hidden>
+  <div class="panel panel--finish">
+    <p class="round-kicker" id="round-kicker"></p>
+    <h2 class="panel__title" id="round-title"></h2>
+    <p class="finish-note" id="round-note"></p>
+    <ol id="round-results" class="results results--round"></ol>
+    <div class="actions">
+      <button id="round-next" class="btn btn--primary" type="button">下一回合</button>
+      <button id="round-retry" class="btn btn--secondary" type="button">重新挑戰</button>
+      <button id="round-menu" class="btn btn--ghost" type="button">回主選單</button>
     </div>
   </div>
 </section>
@@ -177,5 +230,6 @@ export const TEMPLATE = /* html */ `
 
 <div class="fps" id="fps" hidden></div>
 <div class="toast" id="toast" hidden></div>
+<div class="banner" id="banner" hidden></div>
 <div class="live" id="live" aria-live="polite"></div>
 `

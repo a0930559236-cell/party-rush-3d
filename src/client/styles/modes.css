@@ -1,0 +1,339 @@
+/* P4: mode select, round results, the big banner, medals, HUD note. */
+
+.screen--modes,
+.screen--round {
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    rgba(127, 168, 255, 0.55),
+    rgba(42, 36, 64, 0.55)
+  );
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+
+/* ---- mode select ------------------------------------------------------ */
+
+.mode-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.mode-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 18px 18px 16px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: #ffffff;
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-toy);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.mode-card:hover,
+.mode-card:focus-visible {
+  transform: translateY(-3px);
+  outline: none;
+}
+
+.mode-card:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 rgba(42, 36, 64, 0.28);
+}
+
+.mode-card--survival {
+  background: linear-gradient(160deg, #fff3c4, #ffd25e);
+}
+
+.mode-card--race {
+  background: linear-gradient(160deg, #e3f6ff, #9fdcff);
+}
+
+.mode-card--trial {
+  background: linear-gradient(160deg, #f4ecff, #cbb8ff);
+}
+
+.mode-card__name {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.mode-card__blurb {
+  font-size: 15px;
+  line-height: 1.5;
+  opacity: 0.8;
+}
+
+.mode-card__rule {
+  justify-self: start;
+  padding: 3px 12px;
+  font-size: 14px;
+  font-weight: 800;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+}
+
+.setting--rivals {
+  max-width: 420px;
+}
+
+/* ---- course badges (time trial) --------------------------------------- */
+
+.course-card__preview {
+  position: relative;
+}
+
+.course-card__badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 10px;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+}
+
+.course-list:not(.course-list--trial) .course-card__badge {
+  display: none;
+}
+
+/* ---- HUD note --------------------------------------------------------- */
+
+.hud__note {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: center;
+  padding: 4px 14px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #ffffff;
+  background: rgba(42, 36, 64, 0.55);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .hud__note {
+    font-size: 14px;
+    padding: 3px 10px;
+  }
+}
+
+/* ---- banner ----------------------------------------------------------- */
+
+.banner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: clamp(64px, 16vw, 168px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  -webkit-text-stroke: 6px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 10px 0 var(--ink);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.banner[data-tone="good"] {
+  color: var(--rest);
+}
+
+.banner[data-tone="bad"] {
+  color: var(--coral);
+}
+
+.banner[data-tone="gold"] {
+  color: var(--gold);
+}
+
+.banner--pop {
+  animation: banner-pop 1.8s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+@keyframes banner-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotate(-6deg);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.12) rotate(2deg);
+  }
+  24% {
+    transform: scale(1) rotate(0);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+/* ---- medal ------------------------------------------------------------ */
+
+.medal {
+  justify-self: center;
+  margin: 0 auto 6px;
+  width: max-content;
+  padding: 6px 22px;
+  font-size: 22px;
+  font-weight: 800;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: var(--shadow-toy);
+}
+
+.medal[data-medal="gold"] {
+  background: linear-gradient(180deg, #fff3a0, #ffc93c);
+}
+
+.medal[data-medal="silver"] {
+  background: linear-gradient(180deg, #ffffff, #c9d3e3);
+}
+
+.medal[data-medal="bronze"] {
+  background: linear-gradient(180deg, #ffd9b0, #d9894a);
+}
+
+/* ---- results extras --------------------------------------------------- */
+
+.results__title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  text-align: left;
+}
+
+.results__row--self {
+  background: #fff3c4;
+  border-color: var(--coral);
+}
+
+.results__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tag {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  font-size: 13px;
+  font-weight: 800;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+}
+
+.tag--good {
+  background: var(--rest);
+}
+
+.tag--bad {
+  background: #ffc2ca;
+}
+
+.tag--gold {
+  background: var(--gold);
+}
+
+.tag--silver {
+  background: #dde4ef;
+}
+
+.tag--bronze {
+  background: #f0b27a;
+}
+
+.results--round {
+  max-height: 42vh;
+}
+
+/* Row offsets are measured from the list (see revealSelf in ui.ts). */
+.results {
+  position: relative;
+}
+
+.round-kicker {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+}
+
+/* Buttons stay reachable while a long table scrolls. */
+.panel--finish .actions {
+  position: sticky;
+  bottom: -26px;
+  margin-bottom: -26px;
+  padding: 10px 0 26px;
+  background: var(--paper);
+}
+
+.hud__place:empty {
+  display: none;
+}
+
+/* Short landscape screens (phones, small laptop windows). */
+@media (max-height: 560px) {
+  .screen {
+    padding: 12px;
+  }
+  .panel {
+    max-height: calc(100dvh - 24px);
+    padding: 16px 20px 14px;
+  }
+  .panel__title {
+    font-size: 22px;
+    margin-bottom: 6px;
+  }
+  .panel--finish .actions {
+    bottom: -14px;
+    margin-bottom: -14px;
+    padding-bottom: 14px;
+  }
+  .finish-time {
+    font-size: 38px;
+  }
+  .finish-note {
+    margin: 2px 0 8px;
+    font-size: 14px;
+  }
+  .medal {
+    padding: 3px 16px;
+    font-size: 17px;
+  }
+  .mode-list {
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .mode-card {
+    padding: 12px 14px;
+    gap: 5px;
+  }
+  .mode-card__name {
+    font-size: 21px;
+  }
+  .mode-card__blurb {
+    font-size: 13px;
+  }
+  .results__row {
+    padding: 5px 10px;
+  }
+}

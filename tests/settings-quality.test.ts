@@ -24,9 +24,14 @@ function memoryStore(): KeyValueStore & { readonly data: Map<string, string> } {
 describe("storage", () => {
   test("round-trips settings and profile", () => {
     const store = memoryStore()
-    saveSettings({ quality: "low", muted: true, showFps: true }, store)
+    saveSettings({ quality: "low", muted: true, showFps: true, rivals: "easy" }, store)
     saveProfile({ name: "小明", colorIndex: 3 }, store)
-    expect(loadSettings(store)).toEqual({ quality: "low", muted: true, showFps: true })
+    expect(loadSettings(store)).toEqual({
+      quality: "low",
+      muted: true,
+      showFps: true,
+      rivals: "easy",
+    })
     expect(loadProfile(store)).toEqual({ name: "小明", colorIndex: 3 })
   })
 
@@ -36,7 +41,12 @@ describe("storage", () => {
     store.data.set("party-rush-3d:settings", "{not json")
     expect(loadSettings(store)).toEqual(DEFAULT_SETTINGS)
     store.data.set("party-rush-3d:settings", JSON.stringify({ quality: "ultra", muted: "yes" }))
-    expect(loadSettings(store)).toEqual({ quality: null, muted: false, showFps: false })
+    expect(loadSettings(store)).toEqual({
+      quality: null,
+      muted: false,
+      showFps: false,
+      rivals: "mixed",
+    })
     store.data.set("party-rush-3d:profile", JSON.stringify({ name: 42, colorIndex: -1 }))
     expect(loadProfile(store)).toEqual(DEFAULT_PROFILE)
   })

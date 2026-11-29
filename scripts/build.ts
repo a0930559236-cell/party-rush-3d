@@ -27,7 +27,7 @@ class BuildFailedError extends Error {
 const OFFLINE = process.argv.includes("--offline")
 const OUT_DIR = OFFLINE ? "dist-offline" : "dist"
 const STAGE_DIR = OFFLINE ? ".build-stage-offline" : ".build-stage"
-const CSS_PARTS = ["fonts", "base", "lobby", "hud", "finish", "menus"] as const
+const CSS_PARTS = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes"] as const
 const FONT_DIR = "src/client/fonts"
 const CHARSET_FILE = `${FONT_DIR}/charset.txt`
 

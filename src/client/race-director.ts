@@ -6,7 +6,7 @@
 
 import { NET } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
-import type { NpcDifficulty } from "../shared/npc"
+import type { NpcEntrant } from "../shared/npc"
 import type { RaceResult, RoomPhase } from "../shared/room"
 import type { CourseDefinition } from "../shared/types"
 import { asCheckpointIndex, assertNever } from "../shared/types"
@@ -19,21 +19,16 @@ import type { RaceClock } from "./race-clock"
 import type { RemoteRunners } from "./remote-runners"
 import type { Ui } from "./ui"
 
-/**
- * A solo race fills the field the plan asks for — you plus 7 — with a mix of
- * difficulties so the pack spreads out (規劃書 5.4).
- */
-const SOLO_FIELD: readonly NpcDifficulty[] = [
-  "hard",
-  "normal",
-  "easy",
-  "normal",
-  "hard",
-  "easy",
-  "normal",
-]
-
 export type GameMode = "solo" | "party"
+
+/** The three solo modes (規劃書 5.3). */
+export const SOLO_KINDS = ["race", "survival", "trial"] as const
+export type SoloKind = (typeof SOLO_KINDS)[number]
+
+/** The rivals of one solo race: who they are and the seed for their skill rolls. */
+export type SoloField = { readonly seed: number; readonly rivals: readonly NpcEntrant[] }
+
+export const NO_RIVALS: SoloField = { seed: 0, rivals: [] }
 
 export type RaceDirectorPorts = {
   readonly ui: Ui
@@ -51,6 +46,8 @@ export type RaceDirectorPorts = {
 
 export class RaceDirector {
   private mode: GameMode = "solo"
+  private kind: SoloKind = "race"
+  private field: SoloField = NO_RIVALS
   private selfName = "玩家"
   private colorIndex = 0
   private results: readonly RaceResult[] = []
@@ -59,6 +56,10 @@ export class RaceDirector {
 
   get currentMode(): GameMode {
     return this.mode
+  }
+
+  get soloKind(): SoloKind {
+    return this.kind
   }
 
   get playerName(): string {
@@ -77,15 +78,17 @@ export class RaceDirector {
     this.results = results
   }
 
-  startSolo(name: string, colorIndex: number): void {
-    const { audio, remotes, npcs } = this.ports
+  startSolo(name: string, colorIndex: number, kind: SoloKind, field: SoloField): void {
+    const { audio, remotes } = this.ports
     audio.unlock()
     audio.play("click")
     this.mode = "solo"
+    this.kind = kind
     this.selfName = name
     this.applyColor(colorIndex)
     remotes.clear()
-    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_FIELD.length, SOLO_FIELD)
+    this.field = field
+    this.ports.npcs.spawnEntrants(field.seed, field.rivals)
     this.beginRace()
   }
 
@@ -116,7 +119,8 @@ export class RaceDirector {
     ui.show("start")
   }
 
-  restart(): void {
+  /** Party: back to the lobby. Solo: run again with `field`, or the same rivals. */
+  restart(field: SoloField = this.field): void {
     const { party, ui, npcs } = this.ports
     if (this.mode === "party" && party.active) {
       party.send({ type: "restart" })
@@ -124,7 +128,8 @@ export class RaceDirector {
       ui.show("lobby")
       return
     }
-    npcs.spawn(Math.floor(Math.random() * 1_000_000), SOLO_FIELD.length, SOLO_FIELD)
+    this.field = field
+    npcs.spawnEntrants(field.seed, field.rivals)
     this.beginRace()
   }
 
