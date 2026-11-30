@@ -154,3 +154,34 @@ export function advanceTournament(
 
 export const tournamentOver = (state: TournamentState): boolean =>
   state.roundIndex >= TOURNAMENT_ROUNDS.length
+
+const SKIP_ORDER: Readonly<Record<string, number>> = { hard: 0, normal: 1, easy: 2 }
+
+/**
+ * Plays the current round on paper (demo shortcuts, 規劃書 9.3): the
+ * stronger computer racers come through ahead of the weaker ones, and the
+ * player either wins it or comes last. Deterministic, so the same shortcut
+ * always produces the same field.
+ */
+export function skipRound(state: TournamentState, playerQualifies: boolean): TournamentState {
+  const round = currentRound(state)
+  if (round === null) return state
+  const rivals = state.alive
+    .filter((entrant) => !isPlayer(entrant))
+    .map((entrant, order) => ({ entrant, order }))
+    .sort(
+      (a, b) =>
+        (SKIP_ORDER[a.entrant.difficulty ?? "normal"] ?? 1) -
+          (SKIP_ORDER[b.entrant.difficulty ?? "normal"] ?? 1) || a.order - b.order,
+    )
+    .map(({ entrant }) => entrant)
+  const player = state.alive.find(isPlayer)
+  const order =
+    player === undefined ? rivals : playerQualifies ? [player, ...rivals] : [...rivals, player]
+  const runners: RoundRunner[] = order.map((entrant, index) => ({
+    id: entrant.id,
+    finishedMs: 20000 + index * 900,
+    progress: 0,
+  }))
+  return advanceTournament(state, scoreRound(state.alive, runners, round.qualify))
+}

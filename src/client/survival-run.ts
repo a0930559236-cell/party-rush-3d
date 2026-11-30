@@ -15,6 +15,7 @@ import {
   ROUND_TIME_LIMIT_SEC,
   roundIsOver,
   scoreRound,
+  skipRound,
   startTournament,
   TOURNAMENT_ROUNDS,
   tournamentOver,
@@ -169,6 +170,19 @@ export class SurvivalRun {
       final: this.isFinal,
     }
     return this.summary
+  }
+
+  /**
+   * Demo shortcut: jumps ahead `rounds` rounds without racing them. The
+   * player gets through every one, unless `outInLast`, when the last skipped
+   * round knocks them out (they then watch from the next one).
+   */
+  skipRounds(rounds: number, outInLast: boolean): void {
+    for (let index = 0; index < rounds && !this.over && !this.isFinal; index += 1) {
+      const last = index === rounds - 1
+      this.state = skipRound(this.state, !(last && outInLast))
+    }
+    this.summary = null
   }
 
   /** Moves past the scored round. */

@@ -25,6 +25,8 @@ export type CourseMode = "race" | "trial"
 export type UiHandlers = {
   onPlaySolo(name: string, colorIndex: number, courseId: string, mode: CourseMode): void
   onPlaySurvival(name: string, colorIndex: number): void
+  /** The 開始遊戲 button when the page was opened with a demo shortcut (?mode=…). */
+  onPlayShortcut(name: string, colorIndex: number): void
   onRivalsChange(strength: RivalStrength): void
   onRoundNext(): void
   onRoundRetry(): void
@@ -135,6 +137,8 @@ export class Ui {
   private readonly handlers: UiHandlers
   private colorIndex: number
   private hintTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  /** 開始遊戲 runs a demo shortcut instead of opening the mode list. */
+  private shortcut = false
   /** The template opens on the start screen. */
   private screen: Screen | null = "start"
   private toastTimer: ReturnType<typeof globalThis.setTimeout> | null = null
@@ -269,6 +273,10 @@ export class Ui {
 
     query<HTMLButtonElement>(this.root, "#play-solo").addEventListener("click", () => {
       this.emitProfile()
+      if (this.shortcut) {
+        this.handlers.onPlayShortcut(this.playerName, this.colorIndex)
+        return
+      }
       this.show("modes")
     })
     for (const card of this.root.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
@@ -529,6 +537,12 @@ export class Ui {
   }
 
   /** null hides the counter. */
+  /** Turns 開始遊戲 into a demo shortcut (規劃書 9.3); null restores it. */
+  setShortcut(label: string | null): void {
+    this.shortcut = label !== null
+    query<HTMLButtonElement>(this.root, "#play-solo").textContent = label ?? "開始遊戲"
+  }
+
   /** The projection page: the QR code is drawn the first time it opens. */
   showShare(): void {
     const holder = query<HTMLElement>(this.root, "#share-code")

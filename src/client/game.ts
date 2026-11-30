@@ -16,7 +16,7 @@ import { themeFor, themeOrDefault } from "../shared/course-themes"
 import { FallingTileClock } from "../shared/falling-tiles"
 import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS, MEDALS, medalFor, medalInReach, targetsFor } from "../shared/medals"
-import type { NpcEntrant } from "../shared/npc"
+import type { NpcEntrant, RivalStrength } from "../shared/npc"
 import { createNpcEntrants, RIVAL_FIELDS } from "../shared/npc"
 import { routeProgress } from "../shared/route-progress"
 import { isPlayer, TOURNAMENT_ROUNDS } from "../shared/tournament"
@@ -37,6 +37,8 @@ import { CourseIntro } from "./course-intro"
 import { CourseView } from "./course-view"
 import { runCrowdPass } from "./crowd-pass"
 import { installDebugApi } from "./debug-api"
+import type { Shortcut } from "./demo-shortcut"
+import { parseShortcut, shortcutLabel } from "./demo-shortcut"
 import { Effects } from "./effects"
 import { FpsMeter } from "./fps-meter"
 import { FrameLoop } from "./frame-loop"
@@ -169,6 +171,10 @@ export class Game {
   private paused = false
   /** Set when the game itself releases the pointer lock, so the change is not read as Esc. */
   private releasingLock = false
+  /** ?mode=… demo shortcut (規劃書 9.3), used once by the first 開始遊戲. */
+  private shortcut: Shortcut | null = null
+  /** Rival strength from a shortcut URL; never saved. */
+  private rivalsOverride: RivalStrength | null = null
   /** Index into RENDER_SCALES: how far below the low preset a slow phone has gone. */
   private renderScaleStep = 0
   private readonly wakeLock = new ScreenWakeLock()
@@ -217,6 +223,7 @@ export class Game {
         onPlaySolo: (name, colorIndex, courseId, mode) =>
           this.playSolo(name, colorIndex, courseId, mode),
         onPlaySurvival: (name, colorIndex) => this.startSurvival(name, colorIndex),
+        onPlayShortcut: (name, colorIndex) => this.playShortcut(name, colorIndex),
         onRivalsChange: (rivals) => this.updateSettings({ rivals }),
         onRoundNext: () => this.nextRound(),
         onRoundRetry: () =>
@@ -355,6 +362,17 @@ export class Game {
     document.addEventListener("click", this.onClick)
     document.addEventListener("pointerlockchange", this.onPointerLockChange)
     this.ui.show("start")
+    this.shortcut = parseShortcut(
+      globalThis.location.search,
+      this.courses.map((course) => course.id),
+    )
+    if (this.shortcut !== null)
+      this.ui.setShortcut(
+        shortcutLabel(
+          this.shortcut,
+          (id) => this.courses.find((course) => course.id === id)?.name ?? id,
+        ),
+      )
     // ?share=1 opens straight on the projection page (for the projector).
     if (new URLSearchParams(globalThis.location.search).has("share")) this.ui.showShare()
     this.refreshCourseBadges()
@@ -539,9 +557,11 @@ export class Game {
   /** Seven rivals of the chosen strength, none wearing the player's colour. */
   private rivals(seed: number, playerColor: number): NpcEntrant[] {
     const colors = rivalColorSlots(playerColor, SOLO_RIVALS)
-    return createNpcEntrants(seed, SOLO_RIVALS, RIVAL_FIELDS[this.settings.rivals]).map(
-      (entrant, index) => ({ ...entrant, colorIndex: colors[index] ?? entrant.colorIndex }),
-    )
+    return createNpcEntrants(
+      seed,
+      SOLO_RIVALS,
+      RIVAL_FIELDS[this.rivalsOverride ?? this.settings.rivals],
+    ).map((entrant, index) => ({ ...entrant, colorIndex: colors[index] ?? entrant.colorIndex }))
   }
 
   /** Puts the saved outfit on the player's runner. */
@@ -622,12 +642,37 @@ export class Game {
     next?.()
   }
 
-  private startSurvival(name: string, colorIndex: number): void {
+  private startSurvival(
+    name: string,
+    colorIndex: number,
+    skip: { readonly rounds: number; readonly outInLast: boolean } | null = null,
+  ): void {
     this.leaveSolo()
     this.tournamentSeed = randomSeed()
     const rivals = this.rivals(this.tournamentSeed, colorIndex)
     this.survival = new SurvivalRun({ name, colorIndex }, rivals)
+    if (skip !== null) this.survival.skipRounds(skip.rounds, skip.outInLast)
     this.beginRound()
+  }
+
+  /**
+   * The demo shortcut behind 開始遊戲. It runs once: afterwards the button,
+   * 重新開始 and 再挑戰 all behave normally again.
+   */
+  private playShortcut(name: string, colorIndex: number): void {
+    const shortcut = this.shortcut
+    this.shortcut = null
+    this.ui.setShortcut(null)
+    if (shortcut === null) return
+    this.rivalsOverride = shortcut.rivals
+    if (shortcut.kind === "survival") {
+      this.startSurvival(name, colorIndex, {
+        rounds: shortcut.round - 1,
+        outInLast: shortcut.watch,
+      })
+      return
+    }
+    this.playSolo(name, colorIndex, shortcut.courseId, shortcut.kind)
   }
 
   private beginRound(): void {
