@@ -3,6 +3,7 @@
 import type { RoomLease } from "../../src/server/room-directory"
 import { RoomSession, type RoomSocket, type RoomStorage } from "../../src/server/room-session"
 import { SERVER_LIMITS } from "../../src/server/server-policy"
+import { INITIAL_CONTROL } from "../../src/server/service-control"
 import { decodeServerMessage, type ServerMessage } from "../../src/shared/protocol"
 
 export const TEST_NOW = Date.parse("2026-11-30T12:00:00Z")
@@ -11,6 +12,8 @@ export const TEST_LEASE: RoomLease = {
   token: "test-lease",
   createdAtMs: TEST_NOW,
   expiresAtMs: TEST_NOW + SERVER_LIMITS.roomLifetimeMs,
+  graceMs: 0,
+  control: INITIAL_CONTROL,
 }
 export class MemoryStorage implements RoomStorage {
   readonly values = new Map<string, unknown>()
@@ -44,6 +47,7 @@ export class MemoryStorage implements RoomStorage {
   }
 }
 export class TestSocket implements RoomSocket {
+  readyState = 1
   attachment: unknown = null
   readonly frames: ServerMessage[] = []
   readonly closes: { code: number | undefined; reason: string | undefined }[] = []
@@ -57,6 +61,7 @@ export class TestSocket implements RoomSocket {
     this.frames.push(decodeServerMessage(message))
   }
   close(code?: number, reason?: string): void {
+    this.readyState = 3
     this.closes.push({ code, reason })
   }
 }

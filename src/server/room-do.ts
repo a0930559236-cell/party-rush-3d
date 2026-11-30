@@ -1,5 +1,6 @@
 /** Cloudflare adapter; the testable session retains the existing shared reducer. */
 import { DurableObject } from "cloudflare:workers"
+import { z } from "zod"
 import { leaseSchema } from "./room-directory"
 import { RoomSession, type RoomSocket } from "./room-session"
 import {
@@ -7,8 +8,10 @@ import {
   jsonError,
   type PolicyEnv,
   ROOM_CODE_PATTERN,
+  roomLimits,
   servingEnabled,
 } from "./server-policy"
+import { controlSchema } from "./service-control"
 
 export type Env = PolicyEnv & {
   readonly ROOMS: DurableObjectNamespace
@@ -20,23 +23,50 @@ export class RoomDurableObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))
-    this.session = new RoomSession({
-      storage: ctx.storage,
-      sockets: () => ctx.getWebSockets(),
-      accept: (socket: RoomSocket) => ctx.acceptWebSocket(socket as WebSocket),
-      release: async (lease) => {
-        const response = await env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
-          new Request("https://directory/release", { method: "POST", body: JSON.stringify(lease) }),
-        )
-        if (!response.ok) throw new Error("directory release failed")
+    this.session = new RoomSession(
+      {
+        storage: ctx.storage,
+        sockets: () => ctx.getWebSockets(),
+        accept: (socket: RoomSocket) => ctx.acceptWebSocket(socket as WebSocket),
+        release: async (lease) => {
+          const response = await env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
+            new Request("https://directory/release", {
+              method: "POST",
+              body: JSON.stringify(lease),
+            }),
+          )
+          if (!response.ok) throw new Error("directory release failed")
+        },
+        readControl: async () => {
+          const response = await env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
+            new Request("https://directory/control"),
+          )
+          if (!response.ok) throw new Error("control state unavailable")
+          return controlSchema.parse(await response.json())
+        },
       },
-    })
+      roomLimits(env),
+    )
     void ctx.blockConcurrencyWhile(() => this.session.load())
   }
 
   override fetch(request: Request): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const url = new URL(request.url)
+      if (request.method === "POST" && url.pathname === "/control") {
+        const parsed = z
+          .object({ token: z.string(), control: controlSchema })
+          .safeParse(await request.json())
+        if (!parsed.success) return jsonError(400, "invalid_control", "Invalid internal control")
+        const applied = await this.session.applyControl(
+          parsed.data.token,
+          parsed.data.control,
+          Date.now(),
+        )
+        return applied
+          ? Response.json({ ok: true })
+          : jsonError(409, "lease_conflict", "Room lease changed")
+      }
       if (request.method === "POST" && url.pathname === "/initialize") {
         const parsed = leaseSchema.safeParse(await request.json())
         if (!parsed.success) return jsonError(400, "invalid_lease", "Invalid room lease")

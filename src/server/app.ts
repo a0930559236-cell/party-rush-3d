@@ -1,6 +1,7 @@
 /** API-only Worker. Static game assets continue to belong to GitHub Pages. */
 import { Hono } from "hono"
 import { PROTOCOL_VERSION } from "../shared/protocol"
+import { adminControl } from "./admin-control"
 import { leaseSchema } from "./room-directory"
 import {
   allowedOrigin,
@@ -8,6 +9,7 @@ import {
   jsonError,
   type PolicyEnv,
   ROOM_CODE_PATTERN,
+  roomLimits,
   servingEnabled,
 } from "./server-policy"
 
@@ -19,6 +21,11 @@ export function createApp() {
   const app = new Hono<{ Bindings: GateEnv }>()
   const ingress = new IngressLimiter()
   app.use("*", async (c, next) => {
+    if (c.req.path.startsWith("/admin/")) {
+      await next()
+      c.header("Cache-Control", "no-store")
+      return c.res
+    }
     const origin = c.req.header("Origin")
     if (origin !== undefined && !allowedOrigin(origin, c.req.url, c.env)) {
       return jsonError(403, "origin_forbidden", "Origin is not allowed")
@@ -34,6 +41,7 @@ export function createApp() {
   app.onError((_error, c) =>
     c.json({ error: { code: "server_error", message: "Server request failed" } }, 500),
   )
+  app.route("/admin", adminControl)
 
   for (const [path, method] of [
     ["/api/rooms", "POST"],
@@ -69,7 +77,13 @@ export function createApp() {
       return jsonError(403, "origin_required", "Origin is required")
     if (!servingEnabled(c.env))
       return jsonError(503, "service_paused", "Multiplayer has not been enabled")
-    if (!ingress.allow(c.req.header("CF-Connecting-IP") ?? "local", Date.now())) {
+    if (
+      !ingress.allow(
+        c.req.header("CF-Connecting-IP") ?? "local",
+        Date.now(),
+        roomLimits(c.env).ingressIpBurst,
+      )
+    ) {
       return jsonError(429, "rate_limited", "Too many room requests")
     }
     return next()
@@ -81,17 +95,40 @@ export function createApp() {
     )
     if (!reserved.ok) return reserved
     const lease = leaseSchema.parse(await reserved.json())
-    const initialized = await c.env.ROOMS.getByName(lease.code).fetch(
-      new Request("https://room/initialize", {
-        method: "POST",
-        body: JSON.stringify(lease),
-      }),
-    )
-    if (!initialized.ok) {
-      await directory.fetch(
-        new Request("https://directory/release", { method: "POST", body: JSON.stringify(lease) }),
+    try {
+      const initialized = await c.env.ROOMS.getByName(lease.code).fetch(
+        new Request("https://room/initialize", { method: "POST", body: JSON.stringify(lease) }),
       )
-      return jsonError(503, "room_unavailable", "Room initialization failed")
+      if (!initialized.ok) throw new Error("initialization rejected")
+      const confirmed = await directory.fetch(
+        new Request("https://directory/confirm", {
+          method: "POST",
+          body: JSON.stringify(lease),
+        }),
+      )
+      if (!confirmed.ok) throw new Error("confirmation rejected")
+    } catch {
+      try {
+        const cancelled = await directory.fetch(
+          new Request("https://directory/cancel", {
+            method: "POST",
+            body: JSON.stringify(lease),
+          }),
+        )
+        if (cancelled.ok)
+          return jsonError(
+            503,
+            "room_unavailable",
+            "Room initialization failed; reservation cancelled",
+          )
+      } catch {
+        // Report incomplete compensation; no token or internal exception is returned.
+      }
+      return jsonError(
+        503,
+        "reservation_cleanup_failed",
+        "Room initialization and reservation cleanup did not complete",
+      )
     }
     return c.json({ code: lease.code })
   })
@@ -109,7 +146,13 @@ export function createApp() {
       return jsonError(403, "origin_required", "WebSocket Origin is required")
     if (!servingEnabled(c.env))
       return jsonError(503, "service_paused", "Multiplayer has not been enabled")
-    if (!ingress.allow(c.req.header("CF-Connecting-IP") ?? "local", Date.now()))
+    if (
+      !ingress.allow(
+        c.req.header("CF-Connecting-IP") ?? "local",
+        Date.now(),
+        roomLimits(c.env).ingressIpBurst,
+      )
+    )
       return jsonError(429, "rate_limited", "Too many connection attempts")
     const found = await c.env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
       new Request(`https://directory/lookup/${code}`),

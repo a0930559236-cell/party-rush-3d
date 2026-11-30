@@ -22,8 +22,9 @@ import {
 } from "../shared/room"
 import { phaseMessage, rosterMessage } from "../shared/room-messages"
 import { asPlayerId, asRoomCode, assertNever, RUNNER_STATES } from "../shared/types"
-import type { RecordStorage, RoomLease } from "./room-directory"
-import { SERVER_LIMITS, takeToken } from "./server-policy"
+import { hardExpiry, leaseSchema, type RecordStorage, type RoomLease } from "./room-directory"
+import { type RoomLimits, roomLimits, takeToken } from "./server-policy"
+import { INITIAL_CONTROL, type ServiceControl } from "./service-control"
 
 const bucketSchema = z.object({ tokens: z.number(), atMs: z.number() })
 const vector = z.tuple([z.number(), z.number(), z.number()])
@@ -54,6 +55,7 @@ export type Attachment = Omit<z.infer<typeof attachmentSchema>, "state"> & {
   readonly state: RemoteRunnerState | null
 }
 export interface RoomSocket {
+  readonly readyState?: number
   serializeAttachment(value: unknown): void
   deserializeAttachment(): unknown
   send(message: string): void
@@ -72,12 +74,16 @@ export type RoomRecord = {
   readonly round: number
   readonly connections: number
   readonly idleAtMs: number
+  readonly control?: ServiceControl
+  readonly graceRace?: boolean
+  readonly closingReason?: string
 }
 export type SessionPorts = {
   readonly storage: RoomStorage
   sockets(): readonly RoomSocket[]
   accept(socket: RoomSocket): void
   release(lease: RoomLease): Promise<void>
+  readControl?(): Promise<ServiceControl>
 }
 
 export function readAttachment(socket: RoomSocket): Attachment | null {
@@ -91,13 +97,21 @@ export class RoomSession {
   private loaded: Promise<void> | null = null
   private armedAtMs: number | null = null
 
-  constructor(private readonly ports: SessionPorts) {}
+  constructor(
+    private readonly ports: SessionPorts,
+    private readonly limits: RoomLimits = roomLimits(),
+  ) {}
 
   load(): Promise<void> {
     this.loaded ??= (async () => {
       this.record = (await this.ports.storage.get<RoomRecord>("room")) ?? null
       this.armedAtMs = await this.ports.storage.getAlarm()
       if (this.record === null) return
+      this.record = {
+        ...this.record,
+        lease: leaseSchema.parse(this.record.lease),
+        control: this.record.control ?? this.record.lease.control ?? INITIAL_CONTROL,
+      }
       const record = this.record
       const attachments = this.ports
         .sockets()
@@ -123,8 +137,8 @@ export class RoomSession {
     await this.load()
     if (this.record !== null) {
       if (this.record.lease.token === lease.token) return true
-      if (this.record.lease.expiresAtMs > nowMs) return false
-      await this.expire("room_expired")
+      if (hardExpiry(this.record.lease) > nowMs) return false
+      await this.expire("room_expired", nowMs)
     }
     if (lease.expiresAtMs <= nowMs || lease.createdAtMs > nowMs) return false
     this.room = createRoom(asRoomCode(lease.code), seed)
@@ -134,7 +148,8 @@ export class RoomSession {
       room: this.room,
       round: 0,
       connections: 0,
-      idleAtMs: Math.min(lease.expiresAtMs, nowMs + SERVER_LIMITS.reservationMs),
+      control: lease.control,
+      idleAtMs: Math.min(lease.expiresAtMs, nowMs + this.limits.reservationMs),
     }
     await this.persist()
     await this.schedule(nowMs)
@@ -153,8 +168,9 @@ export class RoomSession {
       return "room_not_found"
     if (await this.expired(nowMs)) return "room_not_found"
     if (this.room.phase !== "lobby") return "race_in_progress"
-    if (this.activeSockets().length >= NET.maxPlayersPerRoom) return "room_full"
-    if (this.record.connections >= SERVER_LIMITS.connectionsPerRoom) return "connection_limit"
+    if (nowMs >= this.record.lease.expiresAtMs) return "room_expired"
+    if (this.activeSockets().length >= this.limits.maxPlayers) return "room_full"
+    if (this.record.connections >= this.limits.connectionsPerRoom) return "connection_limit"
     this.record = { ...this.record, connections: this.record.connections + 1 }
     await this.persist()
     socket.serializeAttachment({
@@ -168,8 +184,8 @@ export class RoomSession {
       lastSeenMs: nowMs,
       state: null,
       received: 0,
-      stateBucket: { tokens: SERVER_LIMITS.stateBurst, atMs: nowMs },
-      controlBucket: { tokens: SERVER_LIMITS.controlBurst, atMs: nowMs },
+      stateBucket: { tokens: this.limits.stateBurst, atMs: nowMs },
+      controlBucket: { tokens: this.limits.controlBurst, atMs: nowMs },
     } satisfies Attachment)
     this.ports.accept(socket)
     socket.send(
@@ -187,6 +203,10 @@ export class RoomSession {
 
   async message(socket: RoomSocket, raw: string | ArrayBuffer, nowMs: number): Promise<void> {
     await this.load()
+    if (this.record?.closingReason !== undefined) {
+      await this.expire(this.record.closingReason, nowMs)
+      return
+    }
     const attached = readAttachment(socket)
     if (attached === null) {
       socket.close(1008, "missing session attachment")
@@ -200,9 +220,9 @@ export class RoomSession {
     if (await this.expired(nowMs)) return
     const bytes =
       typeof raw === "string" ? new TextEncoder().encode(raw).byteLength : raw.byteLength
-    if (bytes > SERVER_LIMITS.frameBytes)
+    if (bytes > this.limits.frameBytes)
       return this.reject(socket, attached, "frame_too_large", nowMs)
-    if (attached.received >= SERVER_LIMITS.messagesPerConnection)
+    if (attached.received >= this.limits.messagesPerConnection)
       return this.reject(socket, attached, "message_limit", nowMs)
 
     let decoded: ClientMessage
@@ -216,8 +236,8 @@ export class RoomSession {
     const bucket = takeToken(
       isState ? attached.stateBucket : attached.controlBucket,
       nowMs,
-      isState ? SERVER_LIMITS.stateHz : SERVER_LIMITS.controlHz,
-      isState ? SERVER_LIMITS.stateBurst : SERVER_LIMITS.controlBurst,
+      isState ? this.limits.stateHz : this.limits.controlHz,
+      isState ? this.limits.stateBurst : this.limits.controlBurst,
     )
     if (bucket === null) return this.reject(socket, attached, "rate_limited", nowMs)
     let updated: Attachment = {
@@ -247,6 +267,34 @@ export class RoomSession {
     if (decoded.type === "ready") {
       if (this.room.phase !== "lobby") return
       if (this.room.players.find((p) => p.id === attached.playerId)?.ready === decoded.ready) return
+      if (decoded.ready) {
+        if (nowMs + NET.countdownSec * 1000 >= this.record.lease.expiresAtMs) {
+          socket.send(
+            encodeServerMessage({
+              type: "error",
+              code: "room_expiring",
+              message: "Room is expiring; create a new room",
+            }),
+          )
+          return
+        }
+        if (!(await this.canStart(nowMs))) {
+          if (this.room !== null)
+            socket.send(
+              encodeServerMessage({
+                type: "error",
+                code: "new_races_paused",
+                message: "New races are paused",
+              }),
+            )
+          return
+        }
+      }
+    }
+    if (this.room === null || this.record === null) return
+    if (decoded.type === "restart" && nowMs >= this.record.lease.expiresAtMs) {
+      await this.expire("room_expired", nowMs)
+      return
     }
     const previous = this.room
     const reduction = reduceRoom(previous, toAction(decoded, updated.playerId), nowMs)
@@ -276,7 +324,7 @@ export class RoomSession {
     if (!isState && this.room !== previous) {
       this.record = {
         ...this.record,
-        idleAtMs: Math.min(this.record.lease.expiresAtMs, nowMs + SERVER_LIMITS.idleMs),
+        idleAtMs: Math.min(this.record.lease.expiresAtMs, nowMs + this.limits.idleMs),
       }
       await this.persist()
     }
@@ -313,7 +361,7 @@ export class RoomSession {
       ]
     }
     if (this.room.players.length === 0 && this.activeSockets().length === 0) {
-      await this.expire("room_closed")
+      await this.expire("room_closed", nowMs)
       return
     }
     if (this.room !== previous) await this.persist()
@@ -327,9 +375,14 @@ export class RoomSession {
     if (this.room === null || this.record === null || (await this.expired(nowMs))) return
     for (const socket of this.activeSockets()) {
       const a = readAttachment(socket)
-      if (a !== null && !a.joined && nowMs >= a.openedAtMs + SERVER_LIMITS.joinMs) {
+      if (a !== null && !a.joined && nowMs >= a.openedAtMs + this.limits.joinMs) {
         await this.reject(socket, a, "join_timeout", nowMs)
       }
+    }
+    if (this.room === null || this.record === null) return
+    if (this.room.phase === "countdown" && !(await this.canStart(nowMs))) {
+      await this.schedule(nowMs)
+      return
     }
     if (this.room === null || this.record === null) return
     const previous = this.room
@@ -338,7 +391,7 @@ export class RoomSession {
     if (this.room !== previous) await this.persist()
     await this.effects(reduction.effects)
     if (this.room.players.length === 0 && this.activeSockets().length === 0) {
-      await this.expire("room_closed")
+      await this.expire("room_closed", nowMs)
       return
     }
     await this.schedule(nowMs)
@@ -362,8 +415,9 @@ export class RoomSession {
 
   private async schedule(nowMs: number): Promise<void> {
     if (this.record === null || this.room === null) return
-    const deadlines = [this.record.lease.expiresAtMs]
-    if (this.room.phase === "lobby" || this.room.phase === "finished")
+    const grace = this.record.graceRace && nowMs >= this.record.lease.expiresAtMs
+    const deadlines = [grace ? hardExpiry(this.record.lease) : this.record.lease.expiresAtMs]
+    if (!grace && (this.room.phase === "lobby" || this.room.phase === "finished"))
       deadlines.push(this.record.idleAtMs)
     if (this.room.phase === "countdown" && this.room.phaseEndsAtMs !== null)
       deadlines.push(this.room.phaseEndsAtMs)
@@ -374,7 +428,7 @@ export class RoomSession {
     }
     for (const peer of this.activeSockets()) {
       const a = readAttachment(peer)
-      if (a !== null && !a.joined) deadlines.push(a.openedAtMs + SERVER_LIMITS.joinMs)
+      if (a !== null && !a.joined) deadlines.push(a.openedAtMs + this.limits.joinMs)
     }
     const next = Math.max(nowMs + 1, Math.min(...deadlines))
     // Keep an earlier armed alarm; refreshing a moving deadline must not write at 15 Hz.
@@ -385,35 +439,134 @@ export class RoomSession {
 
   private async expired(nowMs: number): Promise<boolean> {
     if (this.record === null || this.room === null) return true
+    if (this.record.closingReason !== undefined) {
+      await this.expire(this.record.closingReason, nowMs)
+      return true
+    }
+    if (nowMs >= hardExpiry(this.record.lease)) {
+      await this.expire(
+        this.record.lease.graceMs > 0 ? "room_grace_expired" : "room_expired",
+        nowMs,
+      )
+      return true
+    }
+    if (nowMs >= this.record.lease.expiresAtMs && this.room.phase === "racing") {
+      if (!this.record.graceRace) {
+        this.record = { ...this.record, graceRace: true }
+        await this.persist()
+      }
+      return false
+    }
+    if (this.record.graceRace && this.room.phase === "finished") return false
     const idle = this.room.phase === "lobby" || this.room.phase === "finished"
     if (nowMs < this.record.lease.expiresAtMs && (!idle || nowMs < this.record.idleAtMs))
       return false
-    await this.expire("room_expired")
+    await this.expire("room_expired", nowMs)
     return true
   }
 
-  private async expire(reason: string): Promise<void> {
-    const lease = this.record?.lease
-    for (const socket of this.activeSockets()) {
+  private async expire(reason: string, nowMs: number): Promise<void> {
+    if (this.record === null) return
+    const lease = this.record.lease
+    if (this.record.closingReason === undefined) {
+      this.record = { ...this.record, closingReason: reason }
+      await this.persist()
+    }
+    // Durable retry remains armed even if this cleanup started from a message or management call.
+    await this.ports.storage.setAlarm(nowMs + 5000)
+    this.armedAtMs = nowMs + 5000
+    let closeFailed = false
+    for (const socket of this.ports.sockets()) {
       const a = readAttachment(socket)
-      if (a !== null) {
-        socket.send(
-          encodeServerMessage({
-            type: "error",
-            code: reason,
-            message: "Room closed; create a new room",
-          }),
-        )
-        this.close(socket, a, 1001, reason)
+      if (
+        a !== null &&
+        a.token === lease.token &&
+        (socket.readyState ?? 1) < 2 &&
+        !(reason === "room_closed" && a.closed)
+      ) {
+        try {
+          socket.send(
+            encodeServerMessage({
+              type: "error",
+              code: reason,
+              message:
+                reason === "service_terminated"
+                  ? "Multiplayer stopped by organizer"
+                  : reason === "room_grace_expired"
+                    ? "Race grace period ended; room closed"
+                    : "Room closed; create a new room",
+            }),
+          )
+        } catch {
+          /* A peer may already be unreachable; still attempt its close. */
+        }
+        try {
+          this.close(socket, a, 1001, reason)
+        } catch {
+          closeFailed = true
+        }
       }
     }
-    this.room = null
-    this.record = null
-    this.armedAtMs = null
+    if (closeFailed) throw new Error("room cleanup incomplete: socket close failed")
+    await this.ports.release(lease)
     // Only this room's SQLite store is touched. No other namespace or Worker is accessed.
     await this.ports.storage.deleteAll()
     await this.ports.storage.deleteAlarm()
-    if (lease !== undefined) await this.ports.release(lease)
+    this.room = null
+    this.record = null
+    this.armedAtMs = null
+  }
+
+  async applyControl(token: string, control: ServiceControl, nowMs: number): Promise<boolean> {
+    await this.load()
+    if (this.record === null || this.room === null) return true
+    if (this.record.lease.token !== token) return false
+    if (this.record.closingReason !== undefined) {
+      await this.expire(this.record.closingReason, nowMs)
+      return true
+    }
+    const previous = this.record.control ?? INITIAL_CONTROL
+    if (control.version < previous.version) return true
+    const terminating = control.terminateEpoch > previous.terminateEpoch
+    let changed = false
+    if (control.version > previous.version || terminating) {
+      this.record = {
+        ...this.record,
+        control,
+        ...(terminating ? { closingReason: "service_terminated" } : {}),
+      }
+      await this.persist()
+      changed = true
+    }
+    if (terminating) {
+      await this.expire("service_terminated", nowMs)
+      return true
+    }
+    if (!control.allowStart && this.room.phase === "countdown") {
+      this.room = {
+        ...this.room,
+        phase: "lobby",
+        phaseEndsAtMs: null,
+        players: this.room.players.map((p) => ({ ...p, ready: false })),
+      }
+      await this.persist()
+      await this.effects([
+        { kind: "broadcast", message: phaseMessage(this.room, nowMs) },
+        { kind: "broadcast", message: rosterMessage(this.room) },
+      ])
+      changed = true
+    }
+    if (changed) await this.schedule(nowMs)
+    return true
+  }
+
+  private async canStart(nowMs: number): Promise<boolean> {
+    if (this.record === null) return false
+    if (this.ports.readControl !== undefined) {
+      const control = await this.ports.readControl()
+      await this.applyControl(this.record.lease.token, control, nowMs)
+    }
+    return this.record !== null && (this.record.control ?? INITIAL_CONTROL).allowStart
   }
 
   private close(socket: RoomSocket, attached: Attachment, code: number, reason: string): void {

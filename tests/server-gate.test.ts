@@ -66,7 +66,7 @@ describe("independent API characterization", () => {
     const response = await f.call("/api/rooms", { method: "POST", headers: origin })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ code: TEST_LEASE.code })
-    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize"])
+    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/confirm"])
   })
   test("GET /api/status reports unpaused with no-store", async () => {
     const f = fixture()
@@ -116,7 +116,7 @@ describe("independent API characterization", () => {
     const f = fixture({ initializationFails: true })
     const response = await f.call("/api/rooms", { method: "POST", headers: origin })
     expect(response.status).toBe(503)
-    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/release"])
+    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/cancel"])
     expect(await response.text()).not.toContain(TEST_LEASE.token)
   })
 })

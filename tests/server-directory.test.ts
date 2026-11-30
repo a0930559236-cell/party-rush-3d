@@ -13,6 +13,8 @@ describe("durable room admission", () => {
     expect(result.kind).toBe("reserved")
     if (result.kind !== "reserved") throw new Error("reservation failed")
     expect(result.lease.code).toBe("AAAA")
+    expect(await directory.lookup("AAAA", TEST_NOW)).toBeNull()
+    expect(await directory.confirm(result.lease.code, result.lease.token)).toBe(true)
     expect(await directory.lookup("AAAA", TEST_NOW)).toEqual(result.lease)
     expect(await directory.lookup("AAAA", result.lease.expiresAtMs)).toBeNull()
   })
@@ -71,8 +73,13 @@ describe("durable room admission", () => {
     const d = new RoomDirectory(storage)
     await d.reserve(TEST_NOW, () => 0)
     await d.reserve(TEST_NOW, () => 0.1)
-    expect((await d.reserve(TEST_NOW + SERVER_LIMITS.roomLifetimeMs, () => 0.2)).kind).toBe(
-      "reserved",
-    )
+    expect(
+      (
+        await d.reserve(
+          TEST_NOW + SERVER_LIMITS.roomLifetimeMs + SERVER_LIMITS.roomGraceMs,
+          () => 0.2,
+        )
+      ).kind,
+    ).toBe("reserved")
   })
 })

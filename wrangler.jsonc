@@ -1,37 +1,151 @@
+// Candidate names: account ownership, name uniqueness and public routes require separate approval.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Candidate names only. Verify account uniqueness and Free plan before deployment.
-  "name": "party-rush-3d-multiplayer",
+  "name": "party-rush-3d-select-environment",
   "main": "src/server/index.ts",
   "compatibility_date": "2026-07-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "build": {
+    "command": "node src/server/deployment-guard.cjs"
+  },
   "vars": {
     "MULTIPLAYER_ENABLED": "false",
-    "ENVIRONMENT": "production",
-    "LOCAL_ORIGINS": ""
+    "ENVIRONMENT": "disabled",
+    "LOCAL_ORIGINS": "",
+    "ADMIN_CONTROL_ENABLED": "false",
+    "ROOM_LIFETIME_SEC": "900",
+    "ROOM_GRACE_SEC": "120",
+    "ROOMS_PER_DAY": "4",
+    "ACTIVE_ROOMS": "2",
+    "ROOM_MAX_PLAYERS": "8",
+    "CONNECTIONS_PER_ROOM": "16",
+    "MESSAGES_PER_CONNECTION": "17000",
+    "RESERVATIONS_PER_DAY": "8",
+    "INGRESS_IP_BURST": "24"
   },
   "durable_objects": {
-    "bindings": [
-      { "name": "ROOMS", "class_name": "RoomDurableObject" },
-      { "name": "DIRECTORY", "class_name": "RoomDirectoryDurableObject" }
-    ]
+    "bindings": []
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDurableObject", "RoomDirectoryDurableObject"] }],
-  "observability": { "enabled": false },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RoomDurableObject",
+        "RoomDirectoryDurableObject"
+      ]
+    }
+  ],
   "env": {
     "local": {
       "name": "party-rush-3d-multiplayer-local",
+      "build": {
+        "command": "node src/server/deployment-guard.cjs local"
+      },
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "MULTIPLAYER_ENABLED": "true",
         "ENVIRONMENT": "local",
-        "LOCAL_ORIGINS": "http://localhost:4173,http://127.0.0.1:4173"
+        "LOCAL_ORIGINS": "http://localhost:4173,http://127.0.0.1:4173",
+        "ADMIN_CONTROL_ENABLED": "false",
+        "ROOM_LIFETIME_SEC": "900",
+        "ROOM_GRACE_SEC": "120",
+        "ROOMS_PER_DAY": "4",
+        "ACTIVE_ROOMS": "2",
+        "ROOM_MAX_PLAYERS": "8",
+        "CONNECTIONS_PER_ROOM": "16",
+        "MESSAGES_PER_CONNECTION": "17000",
+        "RESERVATIONS_PER_DAY": "8",
+        "INGRESS_IP_BURST": "24"
       },
       "durable_objects": {
         "bindings": [
-          { "name": "ROOMS", "class_name": "RoomDurableObject" },
-          { "name": "DIRECTORY", "class_name": "RoomDirectoryDurableObject" }
+          {
+            "name": "ROOMS",
+            "class_name": "RoomDurableObject"
+          },
+          {
+            "name": "DIRECTORY",
+            "class_name": "RoomDirectoryDurableObject"
+          }
+        ]
+      }
+    },
+    "staging": {
+      "name": "party-rush-3d-multiplayer-staging",
+      "build": {
+        "command": "node src/server/deployment-guard.cjs staging"
+      },
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "MULTIPLAYER_ENABLED": "false",
+        "ENVIRONMENT": "staging",
+        "LOCAL_ORIGINS": "",
+        "ADMIN_CONTROL_ENABLED": "false",
+        "ROOM_LIFETIME_SEC": "900",
+        "ROOM_GRACE_SEC": "120",
+        "ROOMS_PER_DAY": "4",
+        "ACTIVE_ROOMS": "1",
+        "ROOM_MAX_PLAYERS": "2",
+        "CONNECTIONS_PER_ROOM": "16",
+        "MESSAGES_PER_CONNECTION": "17000",
+        "RESERVATIONS_PER_DAY": "8",
+        "INGRESS_IP_BURST": "10"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ROOMS",
+            "class_name": "RoomDurableObject"
+          },
+          {
+            "name": "DIRECTORY",
+            "class_name": "RoomDirectoryDurableObject"
+          }
+        ]
+      }
+    },
+    "production": {
+      "name": "party-rush-3d-multiplayer-production",
+      "build": {
+        "command": "node src/server/deployment-guard.cjs production"
+      },
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "MULTIPLAYER_ENABLED": "false",
+        "ENVIRONMENT": "production",
+        "LOCAL_ORIGINS": "",
+        "ADMIN_CONTROL_ENABLED": "false",
+        "ROOM_LIFETIME_SEC": "1800",
+        "ROOM_GRACE_SEC": "120",
+        "ROOMS_PER_DAY": "4",
+        "ACTIVE_ROOMS": "2",
+        "ROOM_MAX_PLAYERS": "8",
+        "CONNECTIONS_PER_ROOM": "32",
+        "MESSAGES_PER_CONNECTION": "30000",
+        "RESERVATIONS_PER_DAY": "8",
+        "INGRESS_IP_BURST": "24"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ROOMS",
+            "class_name": "RoomDurableObject"
+          },
+          {
+            "name": "DIRECTORY",
+            "class_name": "RoomDirectoryDurableObject"
+          }
         ]
       }
     }

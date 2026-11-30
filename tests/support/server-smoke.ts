@@ -7,7 +7,7 @@ import { PAGES_ORIGIN } from "../../src/server/server-policy"
 import { decodeServerMessage, type ServerMessage } from "../../src/shared/protocol"
 
 type Client = { socket: WebSocket; frames: ServerMessage[]; cursor: number }
-async function waitFor(
+export async function waitFor(
   client: Client,
   predicate: (message: ServerMessage) => boolean,
 ): Promise<ServerMessage> {
@@ -23,7 +23,7 @@ async function waitFor(
   }
   throw new Error("Timed out waiting for local Worker message")
 }
-async function connect(url: string): Promise<Client> {
+export async function connect(url: string): Promise<Client> {
   // Bun supports custom handshake headers; the browser DOM constructor does not.
   const Socket = WebSocket as typeof WebSocket & {
     new (url: string, options: Bun.WebSocketOptions): WebSocket
@@ -54,10 +54,11 @@ async function connect(url: string): Promise<Client> {
   })
   return client
 }
-const send = (client: Client, message: object): void => client.socket.send(JSON.stringify(message))
+export const send = (client: Client, message: object): void =>
+  client.socket.send(JSON.stringify(message))
 
-async function main(): Promise<void> {
-  const base = new URL(Bun.argv[2] ?? "http://127.0.0.1:8787")
+export async function runServerSmoke(baseUrl: string): Promise<void> {
+  const base = new URL(baseUrl)
   assert(
     base.protocol === "http:" && ["127.0.0.1", "localhost"].includes(base.hostname),
     "This test is local-only",
@@ -155,4 +156,4 @@ async function main(): Promise<void> {
     await Bun.sleep(300)
   }
 }
-if (import.meta.main) await main()
+if (import.meta.main) await runServerSmoke(Bun.argv[2] ?? "http://127.0.0.1:8787")
