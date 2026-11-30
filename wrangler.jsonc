@@ -1,26 +1,39 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "wobble-rush-3d",
+  // Candidate names only. Verify account uniqueness and Free plan before deployment.
+  "name": "party-rush-3d-multiplayer",
   "main": "src/server/index.ts",
   "compatibility_date": "2026-07-01",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
-  },
-  "kv_namespaces": [{ "binding": "BUDGET", "id": "0f0211f845ad474c89caa279b8bdf43c" }],
-  "triggers": { "crons": ["*/15 * * * *"] },
+  "workers_dev": false,
+  "preview_urls": false,
   "vars": {
-    "CF_ACCOUNT_ID": "c3552546c02ce87ca7c9416aeb53463e",
-    "BILLING_ANCHOR_DAY": "1",
-    "BUDGET_TRIP_RATIO": "0.95",
-    "BUDGET_PLAN_TIER": "free"
+    "MULTIPLAYER_ENABLED": "false",
+    "ENVIRONMENT": "production",
+    "LOCAL_ORIGINS": ""
   },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "RoomDurableObject" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "RoomDurableObject" },
+      { "name": "DIRECTORY", "class_name": "RoomDirectoryDurableObject" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDurableObject"] }],
-  "routes": [{ "pattern": "wobble-rush.mengmota.com", "custom_domain": true }],
-  "observability": { "enabled": true }
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDurableObject", "RoomDirectoryDurableObject"] }],
+  "observability": { "enabled": false },
+  "env": {
+    "local": {
+      "name": "party-rush-3d-multiplayer-local",
+      "vars": {
+        "MULTIPLAYER_ENABLED": "true",
+        "ENVIRONMENT": "local",
+        "LOCAL_ORIGINS": "http://localhost:4173,http://127.0.0.1:4173"
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "ROOMS", "class_name": "RoomDurableObject" },
+          { "name": "DIRECTORY", "class_name": "RoomDirectoryDurableObject" }
+        ]
+      }
+    }
+  }
 }

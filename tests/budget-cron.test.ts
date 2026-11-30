@@ -77,11 +77,16 @@ const HAPPY = {
       accounts: [
         {
           durableObjectsPeriodicGroups: [
-            { sum: { activeTime: 70_565_942, rowsRead: 2532, rowsWritten: 2408 } },
+            {
+              sum: {
+                activeTime: 70_565_942,
+                rowsRead: 2532,
+                rowsWritten: 2408,
+                inboundWebsocketMsgCount: 1429,
+              },
+            },
           ],
-          durableObjectsInvocationsAdaptiveGroups: [
-            { sum: { requests: 2872, inboundWebsocketMsgCount: 1429 } },
-          ],
+          durableObjectsInvocationsAdaptiveGroups: [{ sum: { requests: 2872 } }],
           workersInvocationsAdaptive: [{ sum: { requests: 1_519_924 } }],
         },
       ],

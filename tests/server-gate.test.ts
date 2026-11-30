@@ -1,207 +1,268 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { app, type GateEnv } from "../src/server/app"
-import { type BudgetKv, VERDICT_KEY } from "../src/server/breaker"
-import type { BudgetVerdict } from "../src/server/budget"
+import { describe, expect, test } from "bun:test"
+import { createApp, type GateEnv } from "../src/server/app"
+import { PAGES_ORIGIN } from "../src/server/server-policy"
+import { TEST_LEASE } from "./support/server-fixtures"
 
-/**
- * The app's breaker reader is module-level with a 60 s cache TTL, so the
- * whole file runs on a patched Date.now: each verdict-state group advances
- * the fake clock past the TTL to force a KV re-read. Deterministic, no
- * real-time sleeps.
- */
-const T0 = Date.parse("2026-07-26T12:00:00.000Z")
-const realDateNow = Date.now
-let nowMs = T0
-
-beforeAll(() => {
-  Date.now = () => nowMs
-})
-
-afterAll(() => {
-  Date.now = realDateNow
-})
-
-function advance(ms: number): void {
-  nowMs += ms
-}
-
-function kvFromMap(map: Map<string, string>): BudgetKv {
-  return {
-    get: async (key) => map.get(key) ?? null,
-    put: async (key, value) => void map.set(key, value),
-  }
-}
-
-const FORWARD = async () => new Response("forwarded", { status: 418 })
-
-function makeEnv(map: Map<string, string>): GateEnv {
-  return {
-    BUDGET: kvFromMap(map),
-    ROOMS: {
-      getByName: (_name: string) => ({ fetch: FORWARD }),
+function fixture(
+  options: {
+    enabled?: boolean
+    missing?: boolean
+    limited?: boolean
+    broken?: boolean
+    initializationFails?: boolean
+  } = {},
+) {
+  const calls: { path: string; token: string | null }[] = []
+  const env: GateEnv = {
+    MULTIPLAYER_ENABLED: options.enabled === false ? "false" : "true",
+    ENVIRONMENT: "local",
+    LOCAL_ORIGINS: "http://localhost:4173,http://127.0.0.1:4173",
+    DIRECTORY: {
+      getByName: () => ({
+        fetch: async (request) => {
+          calls.push({ path: new URL(request.url).pathname, token: null })
+          if (options.broken) throw new Error("internal detail must not leak")
+          if (options.limited)
+            return Response.json({ error: { code: "daily_rooms" } }, { status: 429 })
+          if (options.missing)
+            return Response.json({ error: { code: "room_not_found" } }, { status: 404 })
+          return Response.json(TEST_LEASE)
+        },
+      }),
     },
-    ASSETS: { fetch: async () => new Response("asset") },
-    CF_ANALYTICS_TOKEN: "cf-token-test",
-    CF_ACCOUNT_ID: "acct-test",
-    BILLING_ANCHOR_DAY: "1",
-    BUDGET_TRIP_RATIO: "0.95",
+    ROOMS: {
+      getByName: () => ({
+        fetch: async (request) => {
+          const path = new URL(request.url).pathname
+          calls.push({ path, token: request.headers.get("X-Party-Room-Lease") })
+          return path === "/initialize"
+            ? new Response("initialized", { status: options.initializationFails ? 409 : 200 })
+            : new Response("forwarded", { status: 418 })
+        },
+      }),
+    },
+  }
+  const app = createApp()
+  return {
+    calls,
+    env,
+    call: (path: string, init: RequestInit = {}, base = "http://localhost:8787") =>
+      app.fetch(new Request(base + path, init), env),
   }
 }
+const origin = { Origin: PAGES_ORIGIN }
+const upgrade = { ...origin, Upgrade: "websocket" }
 
-async function call(env: GateEnv, path: string, init?: RequestInit): Promise<Response> {
-  return app.fetch(new Request(`https://test.local${path}`, init), env)
-}
-
-const WS_UPGRADE: RequestInit = { headers: { Upgrade: "websocket" } }
-
-/** Registers the three "serving normally" assertions shared by the ungated groups. */
-function expectServingNormally(env: GateEnv): void {
-  test("POST /api/rooms answers 200", async () => {
-    const res = await call(env, "/api/rooms", { method: "POST" })
-    expect(res.status).toBe(200)
+describe("independent API characterization", () => {
+  test("GET /api/health answers 200 with the existing protocol version", async () => {
+    const f = fixture({ enabled: false })
+    const response = await f.call("/api/health")
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, version: 1 })
+    expect(f.calls).toHaveLength(0)
   })
-
-  test("GET /ws/BCDF with an Upgrade header is forwarded to the room stub", async () => {
-    const res = await call(env, "/ws/BCDF", WS_UPGRADE)
-    expect(res.status).toBe(418)
-    expect(await res.text()).toBe("forwarded")
+  test("POST /api/rooms reserves and initializes before returning a four-letter code", async () => {
+    const f = fixture()
+    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ code: TEST_LEASE.code })
+    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize"])
   })
-
-  test("GET /api/status reports unpaused with a no-store header", async () => {
-    const res = await call(env, "/api/status")
-    expect(res.status).toBe(200)
-    expect(res.headers.get("cache-control")).toBe("no-store")
-    expect(await res.json()).toEqual({ paused: false, resetsAt: null })
+  test("GET /api/status reports unpaused with no-store", async () => {
+    const f = fixture()
+    const response = await f.call("/api/status", { headers: origin })
+    expect(await response.json()).toEqual({ paused: false, resetsAt: null })
+    expect(response.headers.get("cache-control")).toBe("no-store")
   })
-}
-
-describe("characterization (pure move from index.ts, ungated)", () => {
-  test("GET /api/health answers 200 {ok:true}", async () => {
-    const res = await call(makeEnv(new Map()), "/api/health")
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true })
+  test("unknown paths return JSON 404 without an ASSETS binding", async () => {
+    const response = await fixture().call("/some/page", { headers: origin })
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: { code: "not_found" } })
   })
-
-  test("POST /api/rooms answers 200 with a 4-letter room code", async () => {
-    const res = await call(makeEnv(new Map()), "/api/rooms", { method: "POST" })
-    expect(res.status).toBe(200)
-    expect(parseRoomCode(await res.json())).toMatch(/^[A-HJ-NP-Z]{4}$/)
+  test("WebSocket without upgrade answers 426", async () => {
+    expect((await fixture().call("/ws/BCDF", { headers: origin })).status).toBe(426)
   })
-
-  test("GET /ws/BCDF without an Upgrade header answers 426", async () => {
-    const res = await call(makeEnv(new Map()), "/ws/BCDF")
-    expect(res.status).toBe(426)
-    expect(await res.json()).toMatchObject({ error: { code: "upgrade_required" } })
+  test("invalid room code answers 400 before accessing a namespace", async () => {
+    const f = fixture()
+    expect((await f.call("/ws/bad!!", { headers: upgrade })).status).toBe(400)
+    expect(f.calls).toHaveLength(0)
   })
-
-  test("GET /ws/bad!! with an Upgrade header answers 400", async () => {
-    const res = await call(makeEnv(new Map()), "/ws/bad!!", WS_UPGRADE)
-    expect(res.status).toBe(400)
-    expect(await res.json()).toMatchObject({ error: { code: "invalid_room_code" } })
+  test("existing-room upgrades are forwarded using the directory's trusted lease", async () => {
+    const f = fixture()
+    const response = await f.call("/ws/BCDF", {
+      headers: { ...upgrade, "X-Party-Room-Lease": "forged" },
+    })
+    expect(response.status).toBe(418)
+    expect(await response.text()).toBe("forwarded")
+    expect(f.calls).toEqual([
+      { path: "/lookup/BCDF", token: null },
+      { path: "/ws/BCDF", token: TEST_LEASE.token },
+    ])
   })
-
-  test("an unknown path is forwarded to ASSETS", async () => {
-    const res = await call(makeEnv(new Map()), "/some/page")
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe("asset")
+  test("a nonexistent room returns 404 without touching ROOMS", async () => {
+    const f = fixture({ missing: true })
+    expect((await f.call("/ws/BCDF", { headers: upgrade })).status).toBe(404)
+    expect(f.calls.map((c) => c.path)).toEqual(["/lookup/BCDF"])
   })
-
-  test("GET /ws/BCDF with an Upgrade header is forwarded to the room stub", async () => {
-    const res = await call(makeEnv(new Map()), "/ws/BCDF", WS_UPGRADE)
-    expect(res.status).toBe(418)
-    expect(await res.text()).toBe("forwarded")
+  test("daily admission limits remain visible as 429", async () => {
+    const response = await fixture({ limited: true }).call("/api/rooms", {
+      method: "POST",
+      headers: origin,
+    })
+    expect(response.status).toBe(429)
+    expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
+  })
+  test("failed initialization releases the slot without leaking a reserved token", async () => {
+    const f = fixture({ initializationFails: true })
+    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    expect(response.status).toBe(503)
+    expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/release"])
+    expect(await response.text()).not.toContain(TEST_LEASE.token)
   })
 })
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-/** Parses a room-creation response through the shape under test. */
-function parseRoomCode(payload: unknown): string {
-  if (!isObject(payload) || typeof payload.code !== "string") {
-    throw new Error("expected a { code: string } body")
-  }
-  return payload.code
-}
-
-const FUTURE_ISO = "2026-08-15T00:00:00.000Z"
-const PAST_ISO = "2026-07-01T00:00:00.000Z"
-const MALFORMED = "{not json"
-
-function trippedVerdict(resetsAtIso: string): BudgetVerdict {
-  return {
-    v: 1,
-    tripped: true,
-    worst: { meter: "rowsWritten", mtd: 47_500_000, limit: 50_000_000 },
-    advisory: { workersRequests: 1 },
-    resetsAtIso,
-    computedAtIso: new Date(nowMs).toISOString(),
-  }
-}
-
-/** One group per verdict state; each advances the clock past the reader TTL and reseeds KV. */
-function verdictGroup(name: string, seed: () => string, body: (env: GateEnv) => void): void {
-  describe(name, () => {
-    const map = new Map<string, string>()
-    const env = makeEnv(map)
-
-    beforeAll(() => {
-      advance(61_000)
-      map.set(VERDICT_KEY, seed())
-    })
-
-    body(env)
+describe("explicit enable switch replaces the unused account-wide KV cron gate", () => {
+  test("disabled creation answers 503 before any directory or room I/O", async () => {
+    const f = fixture({ enabled: false })
+    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: { code: "service_paused" } })
+    expect(f.calls).toHaveLength(0)
   })
-}
+  test("disabled valid upgrades answer 503", async () => {
+    const f = fixture({ enabled: false })
+    expect((await f.call("/ws/BCDF", { headers: upgrade })).status).toBe(503)
+    expect(f.calls).toHaveLength(0)
+  })
+  test("upgrade and room format validation still precede the disabled gate", async () => {
+    const f = fixture({ enabled: false })
+    expect((await f.call("/ws/BCDF", { headers: origin })).status).toBe(426)
+    expect((await f.call("/ws/bad!!", { headers: upgrade })).status).toBe(400)
+  })
+  test("disabled status is readable and health is never paused", async () => {
+    const f = fixture({ enabled: false })
+    expect(await (await f.call("/api/status")).json()).toEqual({ paused: true, resetsAt: null })
+    expect((await f.call("/api/health")).status).toBe(200)
+  })
+})
 
-verdictGroup(
-  "budget gates (breaker tripped)",
-  () => JSON.stringify(trippedVerdict(FUTURE_ISO)),
-  (env) => {
-    test("POST /api/rooms answers 503 service_paused with resetsAt", async () => {
-      const res = await call(env, "/api/rooms", { method: "POST" })
-      expect(res.status).toBe(503)
-      const body = await res.json()
-      expect(body).toMatchObject({ error: { code: "service_paused", resetsAt: FUTURE_ISO } })
+describe("CORS and independent WebSocket origin validation", () => {
+  for (const path of ["/api/status", "/api/rooms", "/missing"] as const) {
+    test(`allowed origin is reflected on ${path} success or error`, async () => {
+      const response = await fixture().call(path, {
+        method: path === "/api/rooms" ? "POST" : "GET",
+        headers: origin,
+      })
+      expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
+      expect(response.headers.get("vary")).toContain("Origin")
+      expect(response.headers.get("access-control-allow-credentials")).toBeNull()
     })
-
-    test("GET /ws/BCDF with an Upgrade header answers 503", async () => {
-      const res = await call(env, "/ws/BCDF", WS_UPGRADE)
-      expect(res.status).toBe(503)
-      const body = await res.json()
-      expect(body).toMatchObject({ error: { code: "service_paused", resetsAt: FUTURE_ISO } })
+    test(`forbidden origin is rejected on ${path}`, async () => {
+      const f = fixture()
+      const response = await f.call(path, {
+        method: path === "/api/rooms" ? "POST" : "GET",
+        headers: { Origin: "https://evil.example" },
+      })
+      expect(response.status).toBe(403)
+      expect(response.headers.get("access-control-allow-origin")).toBeNull()
+      expect(f.calls).toHaveLength(0)
     })
-
-    test("GET /ws/BCDF WITHOUT an Upgrade header still answers 426 while tripped", async () => {
-      const res = await call(env, "/ws/BCDF")
-      expect(res.status).toBe(426)
+  }
+  for (const [path, method] of [
+    ["/api/rooms", "POST"],
+    ["/api/status", "GET"],
+  ] as const) {
+    test(`OPTIONS ${path} supports only its intended method and Content-Type`, async () => {
+      const f = fixture({ enabled: false })
+      const response = await f.call(path, {
+        method: "OPTIONS",
+        headers: {
+          ...origin,
+          "Access-Control-Request-Method": method,
+          "Access-Control-Request-Headers": "content-type",
+        },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get("access-control-allow-methods")).toBe(`${method}, OPTIONS`)
+      expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
+      expect(f.calls).toHaveLength(0)
     })
-
-    test("GET /ws/bad!! still answers 400 while tripped", async () => {
-      const res = await call(env, "/ws/bad!!", WS_UPGRADE)
-      expect(res.status).toBe(400)
+    test(`OPTIONS ${path} rejects disallowed origin, method, header and missing origin`, async () => {
+      for (const headers of [
+        { Origin: "null", "Access-Control-Request-Method": method },
+        { ...origin, "Access-Control-Request-Method": "DELETE" },
+        {
+          ...origin,
+          "Access-Control-Request-Method": method,
+          "Access-Control-Request-Headers": "authorization",
+        },
+        { "Access-Control-Request-Method": method },
+      ]) {
+        expect((await fixture().call(path, { method: "OPTIONS", headers })).status).toBe(403)
+      }
     })
-
-    test("GET /api/status reports paused with a no-store header", async () => {
-      const res = await call(env, "/api/status")
-      expect(res.status).toBe(200)
-      expect(res.headers.get("cache-control")).toBe("no-store")
-      expect(await res.json()).toEqual({ paused: true, resetsAt: FUTURE_ISO })
+  }
+  test("server errors carry allowed CORS headers without internal details", async () => {
+    const response = await fixture({ broken: true }).call("/api/rooms", {
+      method: "POST",
+      headers: origin,
     })
-
-    test("GET /api/health is never gated", async () => {
-      const res = await call(env, "/api/health")
-      expect(res.status).toBe(200)
-      expect(await res.json()).toMatchObject({ ok: true })
-    })
-  },
-)
-
-verdictGroup(
-  "budget gates (expired verdict forces open)",
-  () => JSON.stringify(trippedVerdict(PAST_ISO)),
-  expectServingNormally,
-)
-
-verdictGroup("gates (malformed JSON fails open)", () => MALFORMED, expectServingNormally)
+    expect(response.status).toBe(500)
+    expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
+    expect(await response.text()).not.toContain("internal detail")
+  })
+  test("localhost is allowed only by exact origin in local loopback mode", async () => {
+    const f = fixture()
+    expect(
+      (await f.call("/api/status", { headers: { Origin: "http://localhost:4173" } })).status,
+    ).toBe(200)
+    expect(
+      (await f.call("/api/status", { headers: { Origin: "http://localhost:9999" } })).status,
+    ).toBe(403)
+    expect(
+      (
+        await f.call(
+          "/api/status",
+          { headers: { Origin: "http://localhost:4173" } },
+          "https://party.example.workers.dev",
+        )
+      ).status,
+    ).toBe(403)
+    const production = { ...f.env, ENVIRONMENT: "production" }
+    const app = createApp()
+    expect(
+      (
+        await app.fetch(
+          new Request("http://localhost:8787/api/status", {
+            headers: { Origin: "http://localhost:4173" },
+          }),
+          production,
+        )
+      ).status,
+    ).toBe(403)
+  })
+  test("missing and forbidden WebSocket origins are rejected separately from CORS", async () => {
+    const f = fixture()
+    expect((await f.call("/ws/BCDF", { headers: { Upgrade: "websocket" } })).status).toBe(403)
+    expect(
+      (
+        await f.call("/ws/BCDF", {
+          headers: { Upgrade: "websocket", Origin: "https://evil.example" },
+        })
+      ).status,
+    ).toBe(403)
+    expect(f.calls).toHaveLength(0)
+  })
+  test("mutating HTTP requests also require an Origin, without pretending it is authentication", async () => {
+    const f = fixture()
+    expect((await f.call("/api/rooms", { method: "POST" })).status).toBe(403)
+    expect(f.calls).toHaveLength(0)
+  })
+  test("bounded ingress throttle rejects rapid non-browser attempts even with a forged allowed Origin", async () => {
+    const f = fixture()
+    for (let i = 0; i < 10; i += 1) await f.call("/api/rooms", { method: "POST", headers: origin })
+    const previous = f.calls.length
+    expect((await f.call("/api/rooms", { method: "POST", headers: origin })).status).toBe(429)
+    expect(f.calls).toHaveLength(previous)
+  })
+})

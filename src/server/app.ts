@@ -1,106 +1,127 @@
-/**
- * Hono application for Wobble Rush 3D: health + room creation endpoints,
- * WebSocket upgrade validation and forwarding to the per-room Durable Object,
- * and a static-asset fallback for everything else.
- *
- * This module deliberately has ZERO Cloudflare-typed imports so tests can
- * compile it under tsconfig.client.json; the entrypoint in index.ts supplies
- * the real bindings, which satisfy {@link GateEnv} structurally.
- */
-
+/** API-only Worker. Static game assets continue to belong to GitHub Pages. */
 import { Hono } from "hono"
 import { PROTOCOL_VERSION } from "../shared/protocol"
-import { generateRoomCode } from "../shared/room"
-import type { BudgetKv } from "./breaker"
-import { isPaused, makeBreakerReader, PAUSED_MESSAGE } from "./breaker"
+import { leaseSchema } from "./room-directory"
+import {
+  allowedOrigin,
+  IngressLimiter,
+  jsonError,
+  type PolicyEnv,
+  ROOM_CODE_PATTERN,
+  servingEnabled,
+} from "./server-policy"
 
-/**
- * The binding surface the app reads. Method syntax keeps parameter checking
- * bivariant, so the real DurableObjectNamespace / Fetcher / KVNamespace
- * satisfy this shape while tests can implement it with plain objects.
- */
-export type GateEnv = {
-  readonly BUDGET: BudgetKv
-  readonly ROOMS: {
-    getByName(name: string): { fetch(request: Request): Promise<Response> }
+type Namespace = { getByName(name: string): { fetch(request: Request): Promise<Response> } }
+export type GateEnv = PolicyEnv & { readonly ROOMS: Namespace; readonly DIRECTORY: Namespace }
+
+/** Factory isolates ingress counters in tests; these are not an account-wide budget. */
+export function createApp() {
+  const app = new Hono<{ Bindings: GateEnv }>()
+  const ingress = new IngressLimiter()
+  app.use("*", async (c, next) => {
+    const origin = c.req.header("Origin")
+    if (origin !== undefined && !allowedOrigin(origin, c.req.url, c.env)) {
+      return jsonError(403, "origin_forbidden", "Origin is not allowed")
+    }
+    await next()
+    if (origin !== undefined) {
+      c.header("Access-Control-Allow-Origin", origin)
+      c.header("Vary", "Origin")
+    }
+    c.header("Cache-Control", "no-store")
+    return c.res
+  })
+  app.onError((_error, c) =>
+    c.json({ error: { code: "server_error", message: "Server request failed" } }, 500),
+  )
+
+  for (const [path, method] of [
+    ["/api/rooms", "POST"],
+    ["/api/status", "GET"],
+  ] as const) {
+    app.options(path, (c) => {
+      const origin = c.req.header("Origin")
+      const requested = c.req.header("Access-Control-Request-Method")
+      const headers = (c.req.header("Access-Control-Request-Headers") ?? "")
+        .toLowerCase()
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean)
+      if (
+        origin === undefined ||
+        requested !== method ||
+        headers.some((value) => value !== "content-type")
+      ) {
+        return jsonError(403, "preflight_forbidden", "Preflight method or headers not allowed")
+      }
+      c.header("Access-Control-Allow-Methods", `${method}, OPTIONS`)
+      c.header("Access-Control-Allow-Headers", "Content-Type")
+      c.header("Access-Control-Max-Age", "600")
+      return c.body(null, 204)
+    })
   }
-  readonly ASSETS: { fetch(request: Request): Promise<Response> }
-  readonly CF_ANALYTICS_TOKEN: string
-  readonly CF_ACCOUNT_ID: string
-  readonly BILLING_ANCHOR_DAY: string
-  readonly BUDGET_TRIP_RATIO: string
+  app.get("/api/health", (c) => c.json({ ok: true, version: PROTOCOL_VERSION }))
+  app.get("/api/status", (c) => c.json({ paused: !servingEnabled(c.env), resetsAt: null }))
+
+  app.use("/api/rooms", async (c, next) => {
+    if (c.req.method !== "POST") return next()
+    if (c.req.header("Origin") === undefined)
+      return jsonError(403, "origin_required", "Origin is required")
+    if (!servingEnabled(c.env))
+      return jsonError(503, "service_paused", "Multiplayer has not been enabled")
+    if (!ingress.allow(c.req.header("CF-Connecting-IP") ?? "local", Date.now())) {
+      return jsonError(429, "rate_limited", "Too many room requests")
+    }
+    return next()
+  })
+  app.post("/api/rooms", async (c) => {
+    const directory = c.env.DIRECTORY.getByName("party-rush-room-directory-v1")
+    const reserved = await directory.fetch(
+      new Request("https://directory/reserve", { method: "POST" }),
+    )
+    if (!reserved.ok) return reserved
+    const lease = leaseSchema.parse(await reserved.json())
+    const initialized = await c.env.ROOMS.getByName(lease.code).fetch(
+      new Request("https://room/initialize", {
+        method: "POST",
+        body: JSON.stringify(lease),
+      }),
+    )
+    if (!initialized.ok) {
+      await directory.fetch(
+        new Request("https://directory/release", { method: "POST", body: JSON.stringify(lease) }),
+      )
+      return jsonError(503, "room_unavailable", "Room initialization failed")
+    }
+    return c.json({ code: lease.code })
+  })
+  app.get("/ws/:code", async (c) => {
+    if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+      return jsonError(426, "upgrade_required", "Expected a WebSocket upgrade request")
+    const code = c.req.param("code")
+    if (!ROOM_CODE_PATTERN.test(code))
+      return jsonError(
+        400,
+        "invalid_room_code",
+        "Room code must be 4 uppercase letters (no I or O)",
+      )
+    if (c.req.header("Origin") === undefined)
+      return jsonError(403, "origin_required", "WebSocket Origin is required")
+    if (!servingEnabled(c.env))
+      return jsonError(503, "service_paused", "Multiplayer has not been enabled")
+    if (!ingress.allow(c.req.header("CF-Connecting-IP") ?? "local", Date.now()))
+      return jsonError(429, "rate_limited", "Too many connection attempts")
+    const found = await c.env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
+      new Request(`https://directory/lookup/${code}`),
+    )
+    if (!found.ok) return found
+    const lease = leaseSchema.parse(await found.json())
+    const forwarded = new Request(c.req.raw)
+    // Never trust a lease header supplied by an external client.
+    forwarded.headers.set("X-Party-Room-Lease", lease.token)
+    return c.env.ROOMS.getByName(code).fetch(forwarded)
+  })
+  app.notFound(() => jsonError(404, "not_found", "This Worker serves multiplayer APIs only"))
+  return app
 }
-
-const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z]{4}$/
-
-/** Uniform [0, 1) from a CSPRNG, injected into `generateRoomCode`. */
-function randomFloat(): number {
-  const buffer = new Uint32Array(1)
-  crypto.getRandomValues(buffer)
-  return (buffer[0] ?? 0) / 2 ** 32
-}
-
-/** Cached, fail-open verdict reader shared by every gated route. */
-const readBreaker = makeBreakerReader()
-
-export const app = new Hono<{ Bindings: GateEnv }>()
-
-app.get("/api/health", (c) => c.json({ ok: true, version: PROTOCOL_VERSION }))
-
-app.post("/api/rooms", async (c) => {
-  const nowMs = Date.now()
-  const verdict = await readBreaker(c.env.BUDGET, nowMs)
-  if (verdict !== null && isPaused(verdict, nowMs)) {
-    return c.json(
-      {
-        error: { code: "service_paused", message: PAUSED_MESSAGE, resetsAt: verdict.resetsAtIso },
-      },
-      503,
-    )
-  }
-  const code = generateRoomCode(randomFloat)
-  return c.json({ code })
-})
-
-app.get("/api/status", async (c) => {
-  const nowMs = Date.now()
-  const verdict = await readBreaker(c.env.BUDGET, nowMs)
-  const resetsAt = verdict !== null && isPaused(verdict, nowMs) ? verdict.resetsAtIso : null
-  c.header("cache-control", "no-store")
-  return c.json({ paused: resetsAt !== null, resetsAt })
-})
-
-app.get("/ws/:code", async (c) => {
-  const upgrade = c.req.header("Upgrade")
-  if (upgrade === undefined || upgrade.toLowerCase() !== "websocket") {
-    return c.json(
-      { error: { code: "upgrade_required", message: "Expected a WebSocket upgrade request" } },
-      426,
-    )
-  }
-  const code = c.req.param("code")
-  if (!ROOM_CODE_PATTERN.test(code)) {
-    return c.json(
-      {
-        error: {
-          code: "invalid_room_code",
-          message: "Room code must be 4 uppercase letters (no I or O)",
-        },
-      },
-      400,
-    )
-  }
-  const nowMs = Date.now()
-  const verdict = await readBreaker(c.env.BUDGET, nowMs)
-  if (verdict !== null && isPaused(verdict, nowMs)) {
-    return c.json(
-      {
-        error: { code: "service_paused", message: PAUSED_MESSAGE, resetsAt: verdict.resetsAtIso },
-      },
-      503,
-    )
-  }
-  return c.env.ROOMS.getByName(code).fetch(c.req.raw)
-})
-
-app.notFound((c) => c.env.ASSETS.fetch(c.req.raw))
+export const app = createApp()
