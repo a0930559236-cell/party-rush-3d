@@ -7,6 +7,7 @@
 import { NET } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
 import type { NpcEntrant } from "../shared/npc"
+import { type PartyContext, partySpawn } from "../shared/party-protocol"
 import type { RaceResult, RoomPhase } from "../shared/room"
 import type { CourseDefinition } from "../shared/types"
 import { asCheckpointIndex, assertNever } from "../shared/types"
@@ -79,6 +80,8 @@ export class RaceDirector {
   }
 
   startSolo(name: string, colorIndex: number, kind: SoloKind, field: SoloField): void {
+    if (this.mode === "party") this.ports.party.leave()
+    this.ports.ui.setPartyMode(false)
     const { audio, remotes } = this.ports
     audio.unlock()
     audio.play("click")
@@ -97,11 +100,12 @@ export class RaceDirector {
     audio.unlock()
     audio.play("click")
     this.mode = "party"
+    this.kind = "race"
+    ui.setPartyMode(true)
     this.selfName = name
     this.applyColor(colorIndex)
     remotes.clear()
     await party.join(code, { type: "join", name, mode: "party", colorIndex })
-    if (party.active) ui.show("lobby")
   }
 
   backToMenu(): void {
@@ -114,6 +118,7 @@ export class RaceDirector {
       this.mode = "solo"
     }
     clock.idle()
+    ui.setPartyMode(false)
     audio.stopMusic()
     this.resetRunners()
     ui.show("start")
@@ -121,11 +126,9 @@ export class RaceDirector {
 
   /** Party: back to the lobby. Solo: run again with `field`, or the same rivals. */
   restart(field: SoloField = this.field): void {
-    const { party, ui, npcs } = this.ports
-    if (this.mode === "party" && party.active) {
-      party.send({ type: "restart" })
-      ui.resetReadyButton()
-      ui.show("lobby")
+    const { party, npcs } = this.ports
+    if (this.mode === "party") {
+      if (party.connected && party.isHost) party.send({ type: "restart" })
       return
     }
     this.field = field
@@ -133,7 +136,12 @@ export class RaceDirector {
     this.beginRace()
   }
 
-  onPhase(phase: RoomPhase, endsAtMs: number | null, serverNowMs: number): void {
+  onPhase(
+    phase: RoomPhase,
+    endsAtMs: number | null,
+    serverNowMs: number,
+    context?: PartyContext,
+  ): void {
     const { clock, ui, audio } = this.ports
     switch (phase) {
       case "lobby":
@@ -161,7 +169,15 @@ export class RaceDirector {
       default:
         assertNever(phase, "onPhase")
     }
+    if (context !== undefined) clock.synchronizeParty(phase, context.raceStartsAtMs, serverNowMs)
     ui.setPhaseHint(phase)
+  }
+
+  restoreParty(phase: RoomPhase, context: PartyContext, finished: boolean): void {
+    this.ports.clock.synchronizeParty(phase, context.raceStartsAtMs, context.serverNowMs)
+    if (finished && phase === "racing") this.ports.clock.finish()
+    this.ports.ui.show(phase === "lobby" || phase === "finished" ? "lobby" : "hud")
+    this.ports.ui.setPhaseHint(phase)
   }
 
   private beginRace(): void {
@@ -181,6 +197,14 @@ export class RaceDirector {
     const { runner, npcs, course } = this.ports
     const start = course.checkpoints[0]?.index ?? asCheckpointIndex(0)
     runner.reset(start)
+    if (
+      this.mode === "party" &&
+      this.ports.party.you !== null &&
+      this.ports.party.context !== null
+    ) {
+      const spawn = partySpawn(this.ports.party.context.grid, this.ports.party.you)
+      Object.assign(runner.sim.position, spawn)
+    }
     npcs.reset(start)
     this.ports.onRunnersReset()
   }

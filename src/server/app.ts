@@ -13,6 +13,7 @@ import {
   roomLimits,
   servingEnabled,
 } from "./server-policy"
+import { turnstileConfig } from "./turnstile"
 
 type Namespace = { getByName(name: string): { fetch(request: Request): Promise<Response> } }
 export type GateEnv = PolicyEnv & { readonly ROOMS: Namespace; readonly DIRECTORY: Namespace }
@@ -47,6 +48,7 @@ export function createApp(options: PublicRoomOptions = {}) {
   for (const [path, method] of [
     ["/api/rooms", "POST"],
     ["/api/status", "GET"],
+    ["/api/config", "GET"],
   ] as const) {
     app.options(path, (c) => {
       const origin = c.req.header("Origin")
@@ -71,6 +73,25 @@ export function createApp(options: PublicRoomOptions = {}) {
   }
   app.get("/api/health", (c) => c.json({ ok: true, version: PARTY_PROTOCOL_VERSION }))
   app.get("/api/status", (c) => c.json({ paused: !servingEnabled(c.env), resetsAt: null }))
+  app.get("/api/config", (c) => {
+    const origin = c.req.header("Origin") ?? new URL(c.req.url).origin
+    const verification = turnstileConfig(c.env, origin)
+    const siteKey = c.env.TURNSTILE_SITE_KEY ?? ""
+    const creationEnabled =
+      servingEnabled(c.env) &&
+      c.env.PUBLIC_ROOM_CREATION_ENABLED === "true" &&
+      verification !== null &&
+      /^[A-Za-z0-9_-]{10,100}$/.test(siteKey)
+    return c.json({
+      version: PARTY_PROTOCOL_VERSION,
+      enabled: servingEnabled(c.env),
+      creationEnabled,
+      siteKey: creationEnabled ? siteKey : null,
+      environment: c.env.ENVIRONMENT,
+      maxPlayers: roomLimits(c.env).maxPlayers,
+      course: "sunrise-scramble",
+    })
+  })
 
   app.route("/", createPublicRooms(options))
   app.get("/ws/:code", async (c) => {

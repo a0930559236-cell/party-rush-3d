@@ -1,6 +1,12 @@
 /** Authenticated network protocol. V1 is retained only for the offline reducer/client until Phase 3B. */
 import { z } from "zod"
-import { type ClientMessage, decodeClientMessage, type ServerMessage } from "./protocol"
+import {
+  type ClientMessage,
+  decodeClientMessage,
+  decodeServerMessage,
+  ProtocolError,
+  type ServerMessage,
+} from "./protocol"
 
 export const PARTY_PROTOCOL_VERSION = 2 as const
 export const RECONNECT_MS = 30_000
@@ -67,6 +73,9 @@ export type PartyContext = {
   hostVersion: number
   hostId: string | null
   course: "sunrise-scramble"
+  serverNowMs: number
+  raceStartsAtMs: number | null
+  grid: readonly string[]
 }
 export type PartyServerMessage =
   | (ServerMessage & PartyContext)
@@ -82,3 +91,64 @@ export type PartyServerMessage =
           }
         | { type: "authority"; members: readonly { id: string; connected: boolean }[] }
       ))
+
+/** Strict public boundary: credentials are validated without including their values in errors. */
+export function decodePartyServerMessage(raw: string): PartyServerMessage {
+  try {
+    const value: unknown = JSON.parse(raw)
+    const parsed = z
+      .object({
+        ...context,
+        hostVersion: z.number().int().positive(),
+        hostId: z.string().nullable(),
+        course: z.literal("sunrise-scramble"),
+        serverNowMs: z.number(),
+        raceStartsAtMs: z.number().nullable(),
+        grid: z.array(z.string()).max(8),
+      })
+      .parse(value)
+    const meta = { ...parsed, version: PARTY_PROTOCOL_VERSION }
+    const object = z.object({ type: z.string() }).parse(value)
+    if (object.type === "session")
+      return {
+        ...meta,
+        ...z
+          .object({
+            type: z.literal("session"),
+            you: z.string(),
+            resumeCredential: capability,
+            expiresAtMs: z.number(),
+            resumed: z.boolean(),
+          })
+          .parse(value),
+      }
+    if (object.type === "challenge")
+      return {
+        ...meta,
+        ...z.object({ type: z.literal("challenge"), expiresAtMs: z.number() }).parse(value),
+      }
+    if (object.type === "authority")
+      return {
+        ...meta,
+        ...z
+          .object({
+            type: z.literal("authority"),
+            members: z.array(z.object({ id: z.string(), connected: z.boolean() })).max(8),
+          })
+          .parse(value),
+      }
+    return { ...decodeServerMessage(raw), ...meta }
+  } catch {
+    throw new ProtocolError(["Invalid multiplayer v2 message"])
+  }
+}
+
+/** Stable four-column, two-row grid on Sunrise's existing start platform. */
+export function partySpawn(
+  grid: readonly string[],
+  id: string,
+): { x: number; y: number; z: number } {
+  const index = grid.indexOf(id)
+  if (index < 0 || index >= 8) throw new Error("Missing multiplayer spawn slot")
+  return { x: ((index % 4) - 1.5) * 2, y: 1.1, z: -3 - Math.floor(index / 4) * 2 }
+}

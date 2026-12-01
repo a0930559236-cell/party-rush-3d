@@ -14,13 +14,15 @@ import {
 } from "../shared/protocol"
 import {
   createRoom,
+  type RaceResult,
   type RemoteRunnerState,
   type RoomAction,
   type RoomEffect,
+  type RoomPlayer,
   type RoomState,
   reduceRoom,
 } from "../shared/room"
-import { phaseMessage, rosterMessage } from "../shared/room-messages"
+import { buildResults, phaseMessage, rosterMessage } from "../shared/room-messages"
 import { asPlayerId, asRoomCode, assertNever, RUNNER_STATES } from "../shared/types"
 import { hardExpiry, leaseSchema, type RecordStorage, type RoomLease } from "./room-directory"
 import { type RoomLimits, roomLimits, takeToken } from "./server-policy"
@@ -68,6 +70,9 @@ export interface RoomStorage extends RecordStorage {
   deleteAll(): Promise<void>
 }
 export type RoomRecord = {
+  readonly raceStartsAtMs?: number
+  readonly racers?: readonly RoomPlayer[]
+  readonly results?: readonly RaceResult[]
   readonly v: 1
   readonly lease: RoomLease
   readonly room: RoomState
@@ -256,7 +261,13 @@ export class RoomSession {
       ...result.state,
       players: result.state.players.map((p) => ({ ...p, state: null, lastSeenMs: nowMs })),
     }
-    this.record = { ...this.record, round: this.record.round + 1 }
+    this.record = {
+      ...this.record,
+      round: this.record.round + 1,
+      raceStartsAtMs: result.state.phaseEndsAtMs ?? nowMs + 3000,
+      racers: this.room.players,
+      results: [],
+    }
     for (const socket of this.activeSockets()) {
       const a = readAttachment(socket)
       if (a !== null)
@@ -375,6 +386,17 @@ export class RoomSession {
     if (player !== undefined) {
       updated = { ...updated, joined: true, lastSeenMs: player.lastSeenMs, state: player.state }
       socket.serializeAttachment(updated)
+      if (
+        decoded.type === "finish" &&
+        player.finishedMs !== null &&
+        this.record.racers !== undefined
+      )
+        this.record = {
+          ...this.record,
+          racers: this.record.racers.map((r) =>
+            r.id === player.id ? { ...r, finishedMs: player.finishedMs } : r,
+          ),
+        }
     }
     if (previous.phase === "lobby" && this.room.phase === "countdown") {
       this.record = { ...this.record, round: this.record.round + 1 }
@@ -679,6 +701,25 @@ export class RoomSession {
     for (const effect of effects) {
       switch (effect.kind) {
         case "broadcast": {
+          if (
+            effect.message.type === "results" &&
+            this.record?.racers !== undefined &&
+            this.room !== null
+          ) {
+            const results = buildResults(
+              this.record.racers.map((r) => ({
+                ...r,
+                finishedMs:
+                  this.room?.players.find((p) => p.id === r.id)?.finishedMs ?? r.finishedMs,
+              })),
+            )
+            this.record = { ...this.record, results }
+            await this.persist()
+            for (const peer of this.activeSockets())
+              if (readAttachment(peer)?.joined)
+                peer.send(encodeServerMessage({ type: "results", results }))
+            break
+          }
           const message =
             effect.message.type === "roster" && this.room !== null
               ? { type: "roster" as const, snapshot: this.room }

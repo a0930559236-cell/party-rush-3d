@@ -31,6 +31,7 @@ export type PolicyEnv = {
   readonly PUBLIC_ROOM_CREATION_ENABLED?: string
   readonly TURNSTILE_SECRET_KEY?: string
   readonly TURNSTILE_EXPECTED_HOSTNAME?: string
+  readonly TURNSTILE_SITE_KEY?: string
 } & LimitEnv
 export type LimitEnv = Partial<
   Record<

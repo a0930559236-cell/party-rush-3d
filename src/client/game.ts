@@ -18,6 +18,7 @@ import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS, MEDALS, medalFor, medalInReach, targetsFor } from "../shared/medals"
 import type { NpcEntrant, RivalStrength } from "../shared/npc"
 import { createNpcEntrants, RIVAL_FIELDS } from "../shared/npc"
+import { partySpawn } from "../shared/party-protocol"
 import { routeProgress } from "../shared/route-progress"
 import { isPlayer, TOURNAMENT_ROUNDS } from "../shared/tournament"
 import type {
@@ -27,6 +28,7 @@ import type {
   SimEvent,
   WorldSnapshot,
 } from "../shared/types"
+import { asCheckpointIndex } from "../shared/types"
 import { createWorldSnapshot } from "../shared/world"
 import { Ambient } from "./ambient"
 import { AudioKit } from "./audio"
@@ -90,7 +92,6 @@ import { ScreenWakeLock } from "./wake-lock"
 
 /** The benchmark measures the full field the plan targets: you plus 7. */
 const BENCH_NPC_COUNT = 7
-const PARTY_NPC_COUNT = 2
 /** Solo races and tournaments: you plus seven (規劃書 5.3). */
 const SOLO_RIVALS = 7
 /** The full-screen word stays up this long before the round table appears. */
@@ -228,8 +229,18 @@ export class Game {
         onRoundNext: () => this.nextRound(),
         onRoundRetry: () =>
           this.startSurvival(this.director.playerName, this.director.currentColorIndex),
-        onPlayOnline: (name, colorIndex, code) =>
-          void this.director.startParty(name, colorIndex, code),
+        onPlayOnline: (name, colorIndex, code) => {
+          this.leaveSolo()
+          this.switchCourse(SUNRISE_SCRAMBLE.id)
+          this.npcs.spawn(0, 0)
+          void this.director.startParty(name, colorIndex, code)
+        },
+        onPartyStart: () => this.party.start(),
+        onPartyClose: () => this.party.closeRoom(),
+        onCancelOnline: () => {
+          this.party.cancel()
+          this.ui.setPartyStatus("已停止連線。", false)
+        },
         onReady: (ready) => this.party.send({ type: "ready", ready }),
         onLeaveLobby: () => {
           this.party.leave()
@@ -319,6 +330,7 @@ export class Game {
     this.remotes = new RemoteRunners(this.kit.scene)
     this.npcs = new NpcPack(this.kit.scene, this.course)
     this.party = new PartyLink(partyEvents(this.partyPorts()))
+    this.ui.setRecoveryCode(this.party.savedCode)
     this.runner = new LocalRunner(this.kit.scene, this.course, RUNNER_COLORS[0] ?? "#FF7A5C")
     this.wear(loadProfile())
     const game = this
@@ -455,27 +467,58 @@ export class Game {
 
   private partyPorts(): PartyPorts {
     return {
-      identify: (you, snapshot, seed) => {
+      identify: (you, snapshot, seed, sync) => {
+        this.switchCourse(SUNRISE_SCRAMBLE.id)
         this.selfId = you
         this.roomCode = snapshot.code
         this.ui.setRoom(snapshot, this.director.playerName)
-        this.npcs.spawn(seed, PARTY_NPC_COUNT)
+        this.npcs.spawn(seed, 0)
+        if (sync !== undefined) {
+          const state = sync.selfState
+          if (state !== null && sync.resumed) {
+            Object.assign(this.runner.sim.position, { x: state.p[0], y: state.p[1], z: state.p[2] })
+            Object.assign(this.runner.sim.velocity, { x: state.v[0], y: state.v[1], z: state.v[2] })
+            this.runner.sim.yaw = state.yaw
+            this.runner.sim.state = state.st
+            this.runner.sim.checkpoint = asCheckpointIndex(state.cp)
+          } else if (!sync.resumed || this.clock.phase === "idle") {
+            this.runner.reset(asCheckpointIndex(0))
+            Object.assign(this.runner.sim.position, partySpawn(sync.context.grid, you))
+          }
+          this.director.restoreParty(
+            snapshot.phase,
+            sync.context,
+            snapshot.players.find((p) => p.id === you)?.finishedMs != null,
+          )
+        }
       },
       roster: (snapshot) => {
         this.roomCode = snapshot.code
         this.ui.setRoom(snapshot, this.director.playerName)
         this.remotes.sync(snapshot, this.selfId)
       },
-      phase: (phase, endsAtMs, serverNowMs) => this.director.onPhase(phase, endsAtMs, serverNowMs),
+      phase: (phase, endsAtMs, serverNowMs, context) =>
+        this.director.onPhase(phase, endsAtMs, serverNowMs, context),
+      authority: (authority) => this.ui.setPartyAuthority(authority),
+      status: (text, connected) => this.ui.setPartyStatus(text, connected),
       states: (players) => this.remotes.push(players, this.selfId, performance.now()),
       results: (results) => {
         this.director.setResults(results)
-        if (this.clock.phase === "finished") this.showFinishScreen()
+        this.clock.finish()
+        this.ui.setPartyStatus("比賽結束。", this.party.connected)
+        this.showFinishScreen()
       },
-      failure: (message) => this.ui.showError(message),
+      failure: (message) => {
+        if (this.director.currentMode === "party") {
+          this.ui.setPartyStatus(message, this.party.connected)
+          this.clock.startRacing()
+        } else this.ui.showError(message)
+      },
       closed: (reason) => {
-        if (!this.clock.locked || this.clock.phase === "countdown") {
-          this.ui.showError(`與房間的連線中斷：${reason}`)
+        if (this.director.currentMode === "party") {
+          this.clock.idle()
+          this.ui.show("lobby")
+          this.ui.setPartyStatus(reason, false)
         }
       },
     }
@@ -1108,6 +1151,7 @@ export class Game {
 
   private stepSimulation(dt: number): void {
     if (this.paused) return
+    if (this.director.currentMode === "party" && !this.party.connected) return
     // A party clock follows the server, so only a solo countdown waits.
     if ((this.warming !== null || this.intro !== null) && this.director.currentMode === "solo")
       return
@@ -1165,15 +1209,46 @@ export class Game {
   }
 
   private finishRace(): void {
+    if (this.director.currentMode === "party") {
+      const sim = this.runner.sim
+      this.party.send({
+        type: "state",
+        p: [sim.position.x, sim.position.y, sim.position.z],
+        v: [sim.velocity.x, sim.velocity.y, sim.velocity.z],
+        yaw: sim.yaw,
+        st: sim.state,
+        cp: sim.checkpoint,
+      })
+    }
     this.clock.finish()
     this.effects.finish(this.runner.sim.position)
     this.audio.play("finish")
     this.audio.stopMusic()
     this.party.send({ type: "finish", timeMs: Math.round(this.clock.raceMs) })
     if (this.director.currentMode === "solo") this.showFinishScreen()
+    else this.ui.setPartyStatus("已完成，等待其他玩家…", true)
   }
 
   private showFinishScreen(): void {
+    if (this.director.currentMode === "party") {
+      const results = this.director.raceResults
+      if (results.length === 0) return
+      const own = results.find((r) => r.id === this.selfId)
+      this.ui.showFinish({
+        title: own?.timeMs == null ? "比賽結束" : "抵達終點！",
+        timeMs: own?.timeMs ?? 0,
+        note: "比賽結果",
+        medal: null,
+        listTitle: "排名",
+        rows: results.map((r) => ({
+          place: r.place,
+          name: r.name,
+          detail: r.timeMs === null ? "DNF" : formatTime(r.timeMs),
+          self: r.id === this.selfId,
+        })),
+      })
+      return
+    }
     const timeMs = Math.round(this.clock.raceMs)
     const trial = this.director.currentMode === "solo" && this.director.soloKind === "trial"
     const medal = trial ? medalFor(this.course.id, timeMs) : null
@@ -1323,7 +1398,7 @@ export class Game {
     document.removeEventListener("pointerlockchange", this.onPointerLockChange)
     this.input.exitPointerLock()
     this.input.detach(this.ui.canvas)
-    this.party.close()
+    this.party.suspend()
     this.audio.dispose()
     this.effects.dispose()
     this.runner.dispose()

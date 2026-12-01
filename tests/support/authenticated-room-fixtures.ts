@@ -6,6 +6,7 @@ import type { RoomSocket } from "../../src/server/room-session"
 import { roomLimits } from "../../src/server/server-policy"
 import { INITIAL_CONTROL } from "../../src/server/service-control"
 import type { PartyServerMessage } from "../../src/shared/party-protocol"
+import { SUNRISE_SCRAMBLE } from "../../src/shared/sunrise-scramble"
 import { MemoryStorage, TEST_LEASE, TEST_NOW } from "./server-fixtures"
 
 export class PartySocket implements RoomSocket {
@@ -121,6 +122,15 @@ export async function authenticatedFixture(
     )
     return socket
   }
+  async function finish(socket: PartySocket, now: number, timeMs = 1000) {
+    const point = SUNRISE_SCRAMBLE.finish.center
+    await command(
+      socket,
+      { type: "state", p: [point.x, point.y, point.z], v: [0, 0, 0], yaw: 0, st: "idle", cp: 5 },
+      now,
+    )
+    await command(socket, { type: "finish", timeMs }, now)
+  }
   return {
     storage,
     sockets,
@@ -134,6 +144,7 @@ export async function authenticatedFixture(
     join,
     command,
     resume,
+    finish,
     get session() {
       return session
     },

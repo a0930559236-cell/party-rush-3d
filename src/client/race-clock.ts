@@ -11,6 +11,8 @@ export class RaceClock {
   private elapsedMs = 0
   private countdown = 0
   private worldSec = 0
+  private partyStart: number | null = null
+  private serverOffsetMs = 0
 
   get phase(): RacePhase {
     return this.state
@@ -41,6 +43,7 @@ export class RaceClock {
    * server, so a client that joins the countdown late still lines up.
    */
   beginCountdown(seconds: number, worldStartSec = 0): void {
+    this.partyStart = null
     this.state = "countdown"
     this.countdown = seconds
     this.elapsedMs = 0
@@ -57,9 +60,28 @@ export class RaceClock {
   }
 
   idle(): void {
+    this.partyStart = null
     this.state = "idle"
     this.elapsedMs = 0
     this.worldSec = 0
+  }
+
+  synchronizeParty(
+    phase: "lobby" | "countdown" | "racing" | "finished",
+    startsAtMs: number | null,
+    serverNowMs: number,
+  ): void {
+    if (phase === "lobby") {
+      this.idle()
+      return
+    }
+    if (startsAtMs === null) return
+    this.partyStart = startsAtMs
+    this.serverOffsetMs = serverNowMs - Date.now()
+    this.state = phase
+    this.elapsedMs = Math.max(0, serverNowMs - startsAtMs)
+    this.countdown = Math.max(0, (startsAtMs - serverNowMs) / 1000)
+    this.worldSec = Math.max(0, (serverNowMs - startsAtMs) / 1000 + 3)
   }
 
   /**
@@ -70,6 +92,17 @@ export class RaceClock {
     dt: number,
     autoStart: boolean,
   ): { readonly label: string | null; readonly started: boolean } {
+    if (this.partyStart !== null) {
+      const now = Date.now() + this.serverOffsetMs
+      this.worldSec = Math.max(0, (now - this.partyStart) / 1000 + 3)
+      if (this.state === "countdown")
+        return {
+          label: now < this.partyStart ? String(Math.ceil((this.partyStart - now) / 1000)) : "GO!",
+          started: false,
+        }
+      if (this.state === "racing") this.elapsedMs = Math.max(0, now - this.partyStart)
+      return { label: null, started: false }
+    }
     if (this.state !== "idle") this.worldSec += dt
     if (this.state === "countdown") {
       this.countdown -= dt

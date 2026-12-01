@@ -12,6 +12,7 @@ import type { RivalStrength } from "../shared/npc"
 import { RIVAL_STRENGTHS } from "../shared/npc"
 import type { RoomPhase, RoomSnapshot } from "../shared/room"
 import { OutfitPreview } from "./outfit-preview"
+import type { PartyAuthority } from "./party-link"
 import { displayUrl, qrSvg, shareUrl } from "./share-screen"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import type { Screen } from "./ui-template"
@@ -34,6 +35,9 @@ export type UiHandlers = {
   onClearRecords(): void
   onPlayOnline(name: string, colorIndex: number, code: string | null): void
   onReady(ready: boolean): void
+  onPartyStart?(): void
+  onPartyClose?(): void
+  onCancelOnline?(): void
   onLeaveLobby(): void
   onRestart(): void
   onBackToMenu(): void
@@ -150,6 +154,10 @@ export class Ui {
   private records: RecordsView = { championships: 0, tabs: [] }
   private recordsTab = 0
   private clearTimer: ReturnType<typeof globalThis.setTimeout> | null = null
+  private partyMode = false
+  private authority: PartyAuthority | null = null
+  private partyOnline = false
+  private roomSnapshot: RoomSnapshot | null = null
 
   constructor(root: HTMLElement, handlers: UiHandlers, options: UiOptions) {
     this.root = root
@@ -380,9 +388,25 @@ export class Ui {
       this.handlers.onBackToMenu(),
     )
     query<HTMLButtonElement>(this.root, "#play-online").addEventListener("click", () => {
-      const code = roomInput.value.trim().toUpperCase()
-      this.handlers.onPlayOnline(name(), this.colorIndex, code === "" ? null : code)
+      this.handlers.onPlayOnline(name(), this.colorIndex, null)
     })
+    query<HTMLButtonElement>(this.root, "#join-room").addEventListener("click", () => {
+      const code = roomInput.value.trim().toUpperCase()
+      if (code === "") {
+        this.setPartyStatus("請填房號。", false)
+        return
+      }
+      this.handlers.onPlayOnline(name(), this.colorIndex, code)
+    })
+    query<HTMLButtonElement>(this.root, "#party-start").addEventListener("click", () =>
+      this.handlers.onPartyStart?.(),
+    )
+    query<HTMLButtonElement>(this.root, "#party-close").addEventListener("click", () =>
+      this.handlers.onPartyClose?.(),
+    )
+    query<HTMLButtonElement>(this.root, "#party-cancel").addEventListener("click", () =>
+      this.handlers.onCancelOnline?.(),
+    )
     query<HTMLButtonElement>(this.root, "#ready-btn").addEventListener("click", (event) => {
       const button = event.currentTarget
       if (!(button instanceof HTMLButtonElement)) return
@@ -662,6 +686,7 @@ export class Ui {
   }
 
   setRoom(snapshot: RoomSnapshot, selfName: string): void {
+    this.roomSnapshot = snapshot
     query<HTMLElement>(this.root, "#room-code").textContent = snapshot.code
     const list = query<HTMLElement>(this.root, "#player-list")
     list.replaceChildren()
@@ -669,17 +694,79 @@ export class Ui {
       const item = document.createElement("li")
       item.className = `player${player.ready ? " player--ready" : ""}`
       const color = RUNNER_COLORS[player.colorIndex % RUNNER_COLORS.length] ?? RUNNER_COLORS[0]
-      item.innerHTML = `<span class="player__dot" style="--dot:${color}"></span><span class="player__name">${escapeHtml(player.name)}${player.name === selfName ? "（你）" : ""}</span><span class="player__state">${player.ready ? "已準備" : "等待中"}</span>`
+      item.dataset.playerId = player.id
+      const self =
+        this.authority === null ? player.name === selfName : player.id === this.authority.you
+      const host = this.authority?.context.hostId === player.id ? " 房主" : ""
+      const offline = this.authority?.members.find((m) => m.id === player.id)?.connected === false
+      item.innerHTML = `<span class="player__dot" style="--dot:${color}"></span><span class="player__name">${escapeHtml(player.name)}${self ? "（你）" : ""}${host}</span><span class="player__state">${offline ? "重新連線中" : player.ready ? "已準備" : "等待中"}</span>`
       list.append(item)
     }
+    query<HTMLElement>(this.root, "#party-count").textContent =
+      `${snapshot.players.length} / ${this.authority?.maxPlayers ?? 8}`
+    const own = snapshot.players.find((p) => p.id === this.authority?.you)
+    if (own !== undefined) {
+      const ready = query<HTMLButtonElement>(this.root, "#ready-btn")
+      ready.dataset.ready = String(own.ready)
+      ready.textContent = own.ready ? "等待其他人…" : "我準備好了"
+    }
+    this.updatePartyControls()
+  }
+
+  setRecoveryCode(code: string | null): void {
+    if (code !== null) query<HTMLInputElement>(this.root, "#room-input").value = code
+  }
+  setPartyMode(enabled: boolean): void {
+    this.partyMode = enabled
+    if (!enabled) {
+      this.authority = null
+      this.roomSnapshot = null
+      query<HTMLElement>(this.root, "#party-bar").hidden = true
+    }
+    this.updatePartyControls()
+  }
+  setPartyAuthority(authority: PartyAuthority): void {
+    this.authority = authority
+    query<HTMLElement>(this.root, "#party-role").textContent =
+      authority.context.hostId === authority.you ? "你是房主" : "等待房主開始"
+    if (this.roomSnapshot !== null) this.setRoom(this.roomSnapshot, "")
+    this.updatePartyControls()
+  }
+  setPartyStatus(text: string, connected: boolean): void {
+    this.partyOnline = connected
+    query<HTMLElement>(this.root, "#party-bar").hidden = text === ""
+    query<HTMLElement>(this.root, "#party-connection").textContent = text
+    query<HTMLElement>(this.root, "#party-cancel").hidden =
+      connected || text === "" || text.startsWith("已停止")
+    this.updatePartyControls()
+  }
+  private updatePartyControls(): void {
+    const host = this.authority !== null && this.authority.context.hostId === this.authority.you
+    const start = query<HTMLButtonElement>(this.root, "#party-start")
+    start.hidden = !this.partyMode || !host
+    start.disabled =
+      !this.partyOnline ||
+      this.roomSnapshot?.phase !== "lobby" ||
+      (this.roomSnapshot?.players.length ?? 0) < 2 ||
+      !this.roomSnapshot?.players.every(
+        (p) => p.ready && this.authority?.members.some((m) => m.id === p.id && m.connected),
+      )
+    query<HTMLButtonElement>(this.root, "#ready-btn").disabled = this.partyMode && !this.partyOnline
+    query<HTMLButtonElement>(this.root, "#restart-btn").disabled =
+      this.partyMode && (!host || !this.partyOnline)
+    const close = query<HTMLButtonElement>(this.root, "#party-close")
+    close.hidden = !this.partyMode || !host
+    close.disabled = !this.partyOnline
   }
 
   setPhaseHint(phase: RoomPhase): void {
-    const hint = query<HTMLElement>(this.root, ".screen--lobby .panel__hint")
+    if (this.roomSnapshot !== null) this.roomSnapshot = { ...this.roomSnapshot, phase }
+    this.updatePartyControls()
+    const hint = query<HTMLElement>(this.root, "#party-hint")
     hint.textContent =
       phase === "countdown"
         ? "所有人都準備好了，比賽即將開始！"
-        : "把房號告訴朋友。所有人都按下準備後，比賽就會開始。"
+        : "把房號告訴朋友。所有人準備後，房主開始比賽。"
   }
 
   showFinish(view: FinishView): void {

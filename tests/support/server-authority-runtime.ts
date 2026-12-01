@@ -5,6 +5,7 @@ import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { createHostCredential } from "../../src/server/room-auth"
 import type { PartyServerMessage } from "../../src/shared/party-protocol"
+import { SUNRISE_SCRAMBLE } from "../../src/shared/sunrise-scramble"
 
 type Client = {
   socket: WebSocket
@@ -47,6 +48,11 @@ function send(client: Client, payload: object, overrides: object = {}) {
       ...overrides,
     }),
   )
+}
+function finish(client: Client, timeMs: number): void {
+  const p = SUNRISE_SCRAMBLE.finish.center
+  send(client, { type: "state", p: [p.x, p.y, p.z], v: [0, 0, 0], yaw: 0, st: "idle", cp: 5 })
+  send(client, { type: "finish", timeMs })
 }
 async function main(): Promise<void> {
   if (process.versions.bun !== undefined) {
@@ -227,8 +233,8 @@ async function main(): Promise<void> {
         (m) => m.type === "states" && m.players.some((p) => p.id === id),
       ).length
       assert(relayed >= 12, "State relay rate regressed")
-      send(host, { type: "finish", timeMs: 42000 })
-      send(guest, { type: "finish", timeMs: 51500 })
+      finish(host, 42000)
+      finish(guest, 51500)
       const a = await wait(host, "results"),
         b = await wait(guest, "results")
       assert(JSON.stringify(a.results) === JSON.stringify(b.results), "Results diverged")
@@ -291,7 +297,7 @@ async function main(): Promise<void> {
     for (let i = 0; i < 8; i++) {
       const p = players[i]
       assert(p)
-      send(p, { type: "finish", timeMs: 42000 + i * 1000 })
+      finish(p, 42000 + i * 1000)
     }
     const results = await wait(eightHost, "results")
     assert(results.results.length === 8, "Eight-player results incomplete")

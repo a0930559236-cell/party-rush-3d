@@ -1,7 +1,7 @@
 /** V2 transport authority. All entry points are serialized by the owning DO (and a local queue). */
 
 import { z } from "zod"
-import { NET } from "../shared/constants"
+import { NET, RUNNER } from "../shared/constants"
 import {
   type Authenticate,
   authenticateSchema,
@@ -10,6 +10,7 @@ import {
   type PartyContext,
   RECONNECT_MS,
 } from "../shared/party-protocol"
+import { SUNRISE_SCRAMBLE } from "../shared/sunrise-scramble"
 import { createHostCredential, digest, equalDigest, verifyHostCredential } from "./room-auth"
 import { hardExpiry, type RoomLease } from "./room-directory"
 import { RoomSession, type RoomSocket, readAttachment, type SessionPorts } from "./room-session"
@@ -88,6 +89,7 @@ export class AuthenticatedRoomSession {
   private authority: Authority | null = null
   private loaded: Promise<void> | null = null
   private queue: Promise<unknown> = Promise.resolve()
+  private nowMs = 0
   constructor(
     private readonly ports: SessionPorts,
     private readonly environment: string,
@@ -126,6 +128,7 @@ export class AuthenticatedRoomSession {
   }
   initialize(lease: RoomLease, seed: number, now: number): Promise<boolean> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       const existing = this.core.view()
       if (
@@ -166,6 +169,7 @@ export class AuthenticatedRoomSession {
     now: number,
   ): Promise<string | null> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       const record = this.core.view()
       if (record === null || record.lease.token !== leaseToken) return "room_not_found"
@@ -205,6 +209,7 @@ export class AuthenticatedRoomSession {
   }
   message(socket: RoomSocket, raw: string | ArrayBuffer, now: number): Promise<void> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       if (this.core.view() !== null && this.authority === null) {
         await this.closeInvalidRoom(now)
@@ -295,14 +300,65 @@ export class AuthenticatedRoomSession {
           await this.schedule(now)
           return
         }
-        if (record.room.phase !== "finished" || now >= record.lease.expiresAtMs)
+        if (record.room.phase !== "finished" || now >= record.lease.expiresAtMs) {
+          this.proxy(socket).serializeAttachment({
+            ...attached,
+            controlBucket: bucket,
+            received: attached.received + 1,
+          })
           return this.deny(socket, "restart_not_allowed")
+        }
       }
       if (type === "leave") {
         await this.depart(socket, now, true)
         return
       }
-      await this.core.message(this.proxy(socket), JSON.stringify(command.payload), now)
+      let payload = command.payload
+      if (payload.type === "finish") {
+        const player = record.room.players.find((p) => p.id === identity.id),
+          state = player?.state
+        const finish = SUNRISE_SCRAMBLE.finish,
+          start = record.raceStartsAtMs
+        if (player?.finishedMs !== null && player?.finishedMs !== undefined) {
+          // The reducer deduplicates this, but it must still consume the normal control budget.
+          await this.core.message(this.proxy(socket), JSON.stringify(payload), now)
+          if (readAttachment(this.proxy(socket))?.closed) await this.depart(socket, now, true)
+          await this.schedule(now)
+          return
+        }
+        if (
+          record.room.phase !== "racing" ||
+          start === undefined ||
+          now < start ||
+          payload.timeMs < 0 ||
+          state === null ||
+          state === undefined ||
+          now - (player?.lastSeenMs ?? 0) > 2000 ||
+          state.cp !== SUNRISE_SCRAMBLE.checkpoints.at(-1)?.index ||
+          Math.abs(state.p[0] - finish.center.x) > finish.halfExtents.x + RUNNER.radius ||
+          Math.abs(state.p[1] - finish.center.y) > finish.halfExtents.y + RUNNER.radius ||
+          Math.abs(state.p[2] - finish.center.z) > finish.halfExtents.z + RUNNER.radius
+        ) {
+          const attached = readAttachment(this.proxy(socket))
+          if (attached === null) return this.reject(socket, "session_missing", now)
+          const bucket = takeToken(
+            attached.controlBucket,
+            now,
+            this.limits.controlHz,
+            this.limits.controlBurst,
+          )
+          if (bucket === null || attached.received >= this.limits.messagesPerConnection)
+            return this.reject(socket, "rate_limited", now)
+          this.proxy(socket).serializeAttachment({
+            ...attached,
+            controlBucket: bucket,
+            received: attached.received + 1,
+          })
+          return this.deny(socket, "finish_not_verified")
+        }
+        payload = { type: "finish", timeMs: Math.round(now - start) }
+      }
+      await this.core.message(this.proxy(socket), JSON.stringify(payload), now)
       if (this.core.view() === null) {
         this.authority = null
         return
@@ -314,12 +370,14 @@ export class AuthenticatedRoomSession {
   }
   leave(socket: RoomSocket, now: number): Promise<void> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       await this.depart(socket, now, false)
     })
   }
   alarm(now: number): Promise<void> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       if (this.core.view() !== null && this.authority === null) {
         await this.closeInvalidRoom(now)
@@ -334,6 +392,7 @@ export class AuthenticatedRoomSession {
   }
   applyControl(token: string, control: ServiceControl, now: number): Promise<boolean> {
     return this.serial(async () => {
+      this.nowMs = now
       await this.load()
       if (this.core.view() !== null && this.authority === null) {
         if (this.core.view()?.lease.token !== token) return false
@@ -359,6 +418,12 @@ export class AuthenticatedRoomSession {
           hostVersion: a.hostVersion,
           hostId: a.hostId,
           course: "sunrise-scramble",
+          serverNowMs: this.nowMs,
+          raceStartsAtMs: record.raceStartsAtMs ?? null,
+          grid: (record.room.phase === "lobby"
+            ? record.room.players
+            : (record.racers ?? record.room.players)
+          ).map((p) => p.id),
         }
   }
   private async closeInvalidRoom(now: number): Promise<void> {
@@ -552,6 +617,9 @@ export class AuthenticatedRoomSession {
       resumed,
     })
     this.broadcastAuthority()
+    const results = this.core.view()?.results
+    if (this.core.view()?.room.phase === "finished" && results !== undefined && results.length > 0)
+      this.send(socket, { type: "results", results })
     await this.schedule(now)
   }
   private broadcastAuthority(): void {
