@@ -71,7 +71,12 @@ async function main(): Promise<void> {
     script: await readFile(workerPath, "utf8"),
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
-    bindings: { ...config.env.local.vars, ADMIN_CONTROL_ENABLED: "true", ADMIN_API_TOKEN: secret },
+    bindings: {
+      ...config.env.staging.vars,
+      MULTIPLAYER_ENABLED: "true",
+      ADMIN_CONTROL_ENABLED: "true",
+      ADMIN_API_TOKEN: secret,
+    },
     durableObjects: {
       ROOMS: { className: "RoomDurableObject", useSQLite: true },
       DIRECTORY: { className: "RoomDirectoryDurableObject", useSQLite: true },
@@ -85,9 +90,47 @@ async function main(): Promise<void> {
   try {
     const base = await runtime.ready
     assert.equal(base.hostname, "127.0.0.1")
-    await runServerSmoke(base.href)
-    const create = () =>
-      fetch(new URL("/api/rooms", base), { method: "POST", headers: { Origin: PAGES_ORIGIN } })
+    const headers = { Authorization: `Bearer ${secret}` }
+    assert.equal((await fetch(new URL("/admin/rooms", base), { method: "POST" })).status, 401)
+    assert.equal((await fetch(new URL("/admin/rooms", base), { headers })).status, 404)
+    assert.equal(
+      (
+        await fetch(new URL("/admin/rooms", base), {
+          method: "POST",
+          headers: { ...headers, Origin: PAGES_ORIGIN },
+        })
+      ).status,
+      403,
+    )
+    assert.equal(
+      (
+        await fetch(new URL("/api/rooms", base), {
+          method: "POST",
+          headers: { ...headers, Origin: PAGES_ORIGIN },
+        })
+      ).status,
+      403,
+    )
+    const create = (command = { requestId: crypto.randomUUID(), issuedAtMs: Date.now() }) =>
+      fetch(new URL("/admin/rooms", base), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(command),
+      })
+    const firstCommand = { requestId: crypto.randomUUID(), issuedAtMs: Date.now() }
+    const first = await create(firstCommand)
+    assert.equal(first.status, 200)
+    assert.equal(first.headers.get("access-control-allow-origin"), null)
+    const firstBody = await first.text()
+    assert(!firstBody.includes(secret))
+    const firstCode = JSON.parse(firstBody).code as string
+    const replay = await create(firstCommand)
+    assert.equal(replay.status, 200)
+    assert.equal(((await replay.json()) as { code: string }).code, firstCode)
+    console.log(
+      "Staging-local managed creation: unauthorized, browser and public bypass rejected; authenticated replay retains one room PASS",
+    )
+    await runServerSmoke(base.href, firstCode)
     const created = await create()
     assert.equal(created.status, 200)
     const payload: unknown = await created.json()

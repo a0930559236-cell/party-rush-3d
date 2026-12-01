@@ -13,7 +13,10 @@ function fixture(
   } = {},
 ) {
   const calls: { path: string; token: string | null }[] = []
+  const secret = crypto.randomUUID() + crypto.randomUUID()
   const env: GateEnv = {
+    ADMIN_CONTROL_ENABLED: "true",
+    ADMIN_API_TOKEN: secret,
     MULTIPLAYER_ENABLED: options.enabled === false ? "false" : "true",
     ENVIRONMENT: "local",
     LOCAL_ORIGINS: "http://localhost:4173,http://127.0.0.1:4173",
@@ -46,6 +49,15 @@ function fixture(
   return {
     calls,
     env,
+    create: () =>
+      app.fetch(
+        new Request("http://localhost:8787/admin/rooms", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          body: JSON.stringify({ requestId: crypto.randomUUID(), issuedAtMs: Date.now() }),
+        }),
+        env,
+      ),
     call: (path: string, init: RequestInit = {}, base = "http://localhost:8787") =>
       app.fetch(new Request(base + path, init), env),
   }
@@ -61,9 +73,9 @@ describe("independent API characterization", () => {
     expect(await response.json()).toEqual({ ok: true, version: 1 })
     expect(f.calls).toHaveLength(0)
   })
-  test("POST /api/rooms reserves and initializes before returning a four-letter code", async () => {
+  test("authenticated POST /admin/rooms reserves and initializes before returning a four-letter code", async () => {
     const f = fixture()
-    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    const response = await f.create()
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ code: TEST_LEASE.code })
     expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/confirm"])
@@ -105,16 +117,13 @@ describe("independent API characterization", () => {
     expect(f.calls.map((c) => c.path)).toEqual(["/lookup/BCDF"])
   })
   test("daily admission limits remain visible as 429", async () => {
-    const response = await fixture({ limited: true }).call("/api/rooms", {
-      method: "POST",
-      headers: origin,
-    })
+    const response = await fixture({ limited: true }).create()
     expect(response.status).toBe(429)
-    expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
+    expect(response.headers.get("access-control-allow-origin")).toBeNull()
   })
   test("failed initialization releases the slot without leaking a reserved token", async () => {
     const f = fixture({ initializationFails: true })
-    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    const response = await f.create()
     expect(response.status).toBe(503)
     expect(f.calls.map((c) => c.path)).toEqual(["/reserve", "/initialize", "/cancel"])
     expect(await response.text()).not.toContain(TEST_LEASE.token)
@@ -124,7 +133,7 @@ describe("independent API characterization", () => {
 describe("explicit enable switch replaces the unused account-wide KV cron gate", () => {
   test("disabled creation answers 503 before any directory or room I/O", async () => {
     const f = fixture({ enabled: false })
-    const response = await f.call("/api/rooms", { method: "POST", headers: origin })
+    const response = await f.create()
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({ error: { code: "service_paused" } })
     expect(f.calls).toHaveLength(0)
@@ -203,10 +212,7 @@ describe("CORS and independent WebSocket origin validation", () => {
     })
   }
   test("server errors carry allowed CORS headers without internal details", async () => {
-    const response = await fixture({ broken: true }).call("/api/rooms", {
-      method: "POST",
-      headers: origin,
-    })
+    const response = await fixture({ broken: true }).call("/ws/BCDF", { headers: upgrade })
     expect(response.status).toBe(500)
     expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
     expect(await response.text()).not.toContain("internal detail")
@@ -258,11 +264,12 @@ describe("CORS and independent WebSocket origin validation", () => {
     expect((await f.call("/api/rooms", { method: "POST" })).status).toBe(403)
     expect(f.calls).toHaveLength(0)
   })
-  test("bounded ingress throttle rejects rapid non-browser attempts even with a forged allowed Origin", async () => {
+  test("public creation is rejected repeatedly even with a forged allowed Origin", async () => {
     const f = fixture()
-    for (let i = 0; i < 10; i += 1) await f.call("/api/rooms", { method: "POST", headers: origin })
+    for (let i = 0; i < 10; i += 1)
+      expect((await f.call("/api/rooms", { method: "POST", headers: origin })).status).toBe(403)
     const previous = f.calls.length
-    expect((await f.call("/api/rooms", { method: "POST", headers: origin })).status).toBe(429)
+    expect((await f.call("/api/rooms", { method: "POST", headers: origin })).status).toBe(403)
     expect(f.calls).toHaveLength(previous)
   })
 })

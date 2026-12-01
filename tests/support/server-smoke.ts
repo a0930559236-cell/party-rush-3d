@@ -1,6 +1,6 @@
 /**
  * Small local-only Workers smoke test. No browser, rendering or real-phone claim.
- * Usage: bun run tests/support/server-smoke.ts http://127.0.0.1:8787
+ * Usage: bun run tests/support/server-smoke.ts http://127.0.0.1:8787 <admin-created-room-code>
  */
 import { strict as assert } from "node:assert"
 import { PAGES_ORIGIN } from "../../src/server/server-policy"
@@ -57,7 +57,7 @@ export async function connect(url: string): Promise<Client> {
 export const send = (client: Client, message: object): void =>
   client.socket.send(JSON.stringify(message))
 
-export async function runServerSmoke(baseUrl: string): Promise<void> {
+export async function runServerSmoke(baseUrl: string, roomCode?: string): Promise<void> {
   const base = new URL(baseUrl)
   assert(
     base.protocol === "http:" && ["127.0.0.1", "localhost"].includes(base.hostname),
@@ -79,20 +79,17 @@ export async function runServerSmoke(baseUrl: string): Promise<void> {
   })
   assert.equal(preflight.status, 204)
   assert.equal(preflight.headers.get("access-control-allow-origin"), PAGES_ORIGIN)
-  const created = await fetch(new URL("/api/rooms", base), {
+  const publicCreation = await fetch(new URL("/api/rooms", base), {
     method: "POST",
     headers: { Origin: PAGES_ORIGIN },
   })
-  assert.equal(created.status, 200)
-  assert.equal(created.headers.get("access-control-allow-origin"), PAGES_ORIGIN)
-  const payload: unknown = await created.json()
+  assert.equal(publicCreation.status, 403)
+  assert.equal(publicCreation.headers.get("access-control-allow-origin"), PAGES_ORIGIN)
   assert(
-    typeof payload === "object" &&
-      payload !== null &&
-      "code" in payload &&
-      typeof payload.code === "string",
+    typeof roomCode === "string" && /^[A-HJ-NP-Z]{4}$/.test(roomCode),
+    "Supply an admin-created room code",
   )
-  const code = payload.code
+  const code = roomCode
   const wsBase = base.origin.replace(/^http/, "ws")
   const clients: Client[] = []
   try {
@@ -156,4 +153,4 @@ export async function runServerSmoke(baseUrl: string): Promise<void> {
     await Bun.sleep(300)
   }
 }
-if (import.meta.main) await runServerSmoke(Bun.argv[2] ?? "http://127.0.0.1:8787")
+if (import.meta.main) await runServerSmoke(Bun.argv[2] ?? "http://127.0.0.1:8787", Bun.argv[3])

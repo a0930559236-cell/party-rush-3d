@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { z } from "zod"
-import { RoomDirectory } from "./room-directory"
+import { creationCommandSchema, RoomDirectory } from "./room-directory"
 import { jsonError, type LimitEnv, roomLimits } from "./server-policy"
 import { controlCommandSchema } from "./service-control"
 
@@ -15,11 +15,20 @@ export class RoomDirectoryDurableObject extends DurableObject<LimitEnv> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const url = new URL(request.url)
       if (request.method === "POST" && url.pathname === "/reserve") {
-        const result = await this.directory.reserve(Date.now())
+        const parsed = creationCommandSchema.safeParse(await request.json())
+        if (!parsed.success)
+          return jsonError(400, "invalid_creation_request", "Invalid creation request")
+        const result = await this.directory.reserve(Date.now(), undefined, parsed.data)
         return result.kind === "reserved"
           ? Response.json(result.lease)
           : jsonError(
-              result.reason === "service_paused" ? 503 : 429,
+              result.reason === "service_paused"
+                ? 503
+                : result.reason === "creation_request_expired"
+                  ? 400
+                  : result.reason.startsWith("creation_request_")
+                    ? 409
+                    : 429,
               result.reason,
               "Room creation is currently unavailable",
             )

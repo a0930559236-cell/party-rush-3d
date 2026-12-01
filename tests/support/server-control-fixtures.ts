@@ -1,8 +1,13 @@
 /** Real server logic with serialized in-memory DO transports and injectable failures. */
 import { createApp, type GateEnv } from "../../src/server/app"
-import { leaseSchema, RoomDirectory, type RoomLease } from "../../src/server/room-directory"
+import {
+  creationCommandSchema,
+  leaseSchema,
+  RoomDirectory,
+  type RoomLease,
+} from "../../src/server/room-directory"
 import { RoomSession } from "../../src/server/room-session"
-import { PAGES_ORIGIN, roomLimits } from "../../src/server/server-policy"
+import { type LimitEnv, roomLimits } from "../../src/server/server-policy"
 import {
   controlCommandSchema,
   INITIAL_CONTROL,
@@ -10,9 +15,9 @@ import {
 } from "../../src/server/service-control"
 import { MemoryStorage, TEST_NOW, TestSocket } from "./server-fixtures"
 
-export function controlFixture() {
+export function controlFixture(limits: LimitEnv = {}) {
   const directoryStorage = new MemoryStorage()
-  const directory = new RoomDirectory(directoryStorage)
+  const directory = new RoomDirectory(directoryStorage, roomLimits(limits))
   const calls: string[] = []
   const releases: string[] = []
   const rooms = new Map<
@@ -30,12 +35,25 @@ export function controlFixture() {
       const path = new URL(request.url).pathname
       calls.push(path)
       if (path === "/reserve") {
-        const result = await directory.reserve(nowMs)
+        const result = await directory.reserve(
+          nowMs,
+          undefined,
+          creationCommandSchema.parse(await request.json()),
+        )
         return result.kind === "reserved"
           ? Response.json(result.lease)
           : Response.json(
               { error: { code: result.reason } },
-              { status: result.reason === "service_paused" ? 503 : 429 },
+              {
+                status:
+                  result.reason === "service_paused"
+                    ? 503
+                    : result.reason === "creation_request_expired"
+                      ? 400
+                      : result.reason.startsWith("creation_request_")
+                        ? 409
+                        : 429,
+              },
             )
       }
       if (path.startsWith("/lookup/")) {
@@ -90,6 +108,7 @@ export function controlFixture() {
     LOCAL_ORIGINS: "http://localhost:4173",
     ADMIN_CONTROL_ENABLED: "true",
     ADMIN_API_TOKEN: secret,
+    ...limits,
     DIRECTORY: { getByName: () => ({ fetch: directoryFetch }) },
     ROOMS: {
       getByName: (code) => ({
@@ -165,7 +184,12 @@ export function controlFixture() {
     failCancellation: (value: typeof cancellation) => {
       cancellation = value
     },
-    create: () => request("/api/rooms", { method: "POST", headers: { Origin: PAGES_ORIGIN } }),
+    create: (command = { requestId: crypto.randomUUID(), issuedAtMs: nowMs }) =>
+      request("/admin/rooms", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${secret}` },
+        body: JSON.stringify(command),
+      }),
     admin: (body: object) =>
       request("/admin/control", {
         method: "POST",

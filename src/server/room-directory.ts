@@ -9,6 +9,16 @@ import {
   type ServiceControl,
 } from "./service-control"
 
+/** Short-lived management command, distinct from a browser host ticket. */
+export const creationCommandSchema = z
+  .object({
+    requestId: z.string().regex(/^[A-Za-z0-9_-]{16,80}$/),
+    issuedAtMs: z.number().int().nonnegative(),
+  })
+  .strict()
+export type CreationCommand = z.infer<typeof creationCommandSchema>
+export const CREATION_REQUEST_MS = 60_000
+
 export const leaseSchema = z.object({
   code: z.string().regex(ROOM_CODE_PATTERN),
   token: z.string().min(1),
@@ -37,6 +47,10 @@ type DirectoryRecord = {
   readonly leases: readonly StoredLease[]
   readonly control: ServiceControl
   readonly receipts: readonly Receipt[]
+  readonly creationRequests: readonly (CreationCommand & {
+    readonly code: string
+    readonly token: string
+  })[]
 }
 export type Reservation =
   | { readonly kind: "reserved"; readonly lease: RoomLease }
@@ -48,6 +62,9 @@ export type Reservation =
         | "code_collision"
         | "daily_attempts"
         | "service_paused"
+        | "creation_request_expired"
+        | "creation_request_conflict"
+        | "creation_request_used"
     }
 export type ControlUpdate =
   | { readonly kind: "accepted"; readonly receipt: Receipt }
@@ -73,6 +90,7 @@ export class RoomDirectory {
               leases: [],
               control: INITIAL_CONTROL,
               receipts: [],
+              creationRequests: [],
             }
           : {
               ...stored,
@@ -80,6 +98,7 @@ export class RoomDirectory {
               attempts: stored.attempts ?? stored.usedCodes.length,
               control: stored.control ?? INITIAL_CONTROL,
               receipts: stored.receipts ?? [],
+              creationRequests: stored.creationRequests ?? [],
               leases: stored.leases.map((lease) => ({
                 ...leaseSchema.parse(lease),
                 confirmed: lease.confirmed ?? true,
@@ -97,10 +116,35 @@ export class RoomDirectory {
     if (this.record === null) throw new Error("directory not loaded")
     return this.record
   }
-  async reserve(nowMs: number, random: () => number = randomFloat): Promise<Reservation> {
+  async reserve(
+    nowMs: number,
+    random: () => number = randomFloat,
+    command?: CreationCommand,
+  ): Promise<Reservation> {
     await this.load()
     const current = this.current()
+    if (
+      command !== undefined &&
+      (command.issuedAtMs > nowMs + 5000 || nowMs - command.issuedAtMs > CREATION_REQUEST_MS)
+    )
+      return { kind: "limited", reason: "creation_request_expired" }
     if (!current.control.allowCreate) return { kind: "limited", reason: "service_paused" }
+    if (command !== undefined) {
+      const previous = current.creationRequests.find((item) => item.requestId === command.requestId)
+      if (previous !== undefined) {
+        if (previous.issuedAtMs !== command.issuedAtMs)
+          return { kind: "limited", reason: "creation_request_conflict" }
+        const lease = current.leases.find(
+          (item) =>
+            item.code === previous.code &&
+            item.token === previous.token &&
+            item.expiresAtMs > nowMs,
+        )
+        return lease === undefined
+          ? { kind: "limited", reason: "creation_request_used" }
+          : { kind: "reserved", lease: leaseSchema.parse(lease) }
+      }
+    }
     const day = new Date(nowMs).toISOString().slice(0, 10)
     const leases = current.leases.filter((lease) => hardExpiry(lease) > nowMs)
     const sameDay = current.day === day
@@ -129,6 +173,12 @@ export class RoomDirectory {
         attempts: attempts + 1,
         createdCount: createdCount + 1,
         leases: [...leases, { ...lease, confirmed: false, quotaDay: day }],
+        creationRequests: [
+          ...current.creationRequests.filter(
+            (item) => item.issuedAtMs >= nowMs - CREATION_REQUEST_MS,
+          ),
+          ...(command === undefined ? [] : [{ ...command, code, token: lease.token }]),
+        ].slice(-32),
       })
       return { kind: "reserved", lease }
     }
