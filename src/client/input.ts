@@ -39,6 +39,15 @@ const MAX_LOOK_STEP_PX = 250
 const isTypingTarget = (target: EventTarget | null): boolean =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 
+const keyCode = (event: KeyboardEvent): string => {
+  if (
+    event.key === "Shift" &&
+    (event.code === "" || event.code === "Unidentified" || event.code === "Shift")
+  )
+    return event.location === KeyboardEvent.DOM_KEY_LOCATION_RIGHT ? "ShiftRight" : "ShiftLeft"
+  return event.code
+}
+
 export class InputSource {
   private readonly held = new Set<string>()
   private jumpLatched = false
@@ -57,15 +66,17 @@ export class InputSource {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat) return
     if (isTypingTarget(event.target)) return
-    this.held.add(event.code)
-    if (SCROLL_KEYS.has(event.code)) event.preventDefault()
-    if (event.code === "Space") this.jumpLatched = true
-    if (event.code === "ShiftLeft" || event.code === "ShiftRight") this.diveLatched = true
-    if (event.code === "KeyR") this.respawnLatched = true
+    const code = keyCode(event)
+    const diveHeld = this.held.has("ShiftLeft") || this.held.has("ShiftRight")
+    this.held.add(code)
+    if (SCROLL_KEYS.has(code)) event.preventDefault()
+    if (code === "Space") this.jumpLatched = true
+    if ((code === "ShiftLeft" || code === "ShiftRight") && !diveHeld) this.diveLatched = true
+    if (code === "KeyR") this.respawnLatched = true
   }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    this.held.delete(event.code)
+    this.held.delete(keyCode(event))
   }
 
   /** Drops everything: held keys, latched presses and any drag in flight. */
