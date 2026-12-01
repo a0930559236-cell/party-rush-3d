@@ -1,0 +1,84 @@
+/** Authenticated network protocol. V1 is retained only for the offline reducer/client until Phase 3B. */
+import { z } from "zod"
+import { type ClientMessage, decodeClientMessage, type ServerMessage } from "./protocol"
+
+export const PARTY_PROTOCOL_VERSION = 2 as const
+export const RECONNECT_MS = 30_000
+const capability = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
+const context = {
+  version: z.literal(PARTY_PROTOCOL_VERSION),
+  roomInstanceId: z.uuid(),
+  environment: z.enum(["local", "staging", "production"]),
+  raceId: z.number().int().nonnegative(),
+}
+export const authenticateSchema = z
+  .object({
+    ...context,
+    type: z.literal("authenticate"),
+    name: z.string().trim().min(1).max(16),
+    colorIndex: z.number().int().min(0).max(7),
+    hostVersion: z.number().int().positive(),
+    hostCredential: capability.optional(),
+    resumeCredential: capability.optional(),
+  })
+  .strict()
+  .refine((m) => !(m.hostCredential && m.resumeCredential))
+export type Authenticate = z.infer<typeof authenticateSchema>
+const commandSchema = z
+  .object({
+    ...context,
+    seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    hostVersion: z.number().int().positive(),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict()
+export type PartyCommand = Omit<z.infer<typeof commandSchema>, "payload"> & {
+  payload: Exclude<ClientMessage, { type: "join" }> | { type: "start" | "close_room" }
+}
+export function decodePartyCommand(raw: unknown): PartyCommand | null {
+  const parsed = commandSchema.safeParse(raw)
+  if (!parsed.success) return null
+  const p = parsed.data.payload
+  const fields: Record<string, string[]> = {
+    ready: ["type", "ready"],
+    state: ["type", "p", "v", "yaw", "st", "cp"],
+    finish: ["type", "timeMs"],
+    restart: ["type"],
+    leave: ["type"],
+    start: ["type"],
+    close_room: ["type"],
+  }
+  const keys = typeof p.type === "string" ? fields[p.type] : undefined
+  if (keys === undefined || Object.keys(p).some((key) => !keys.includes(key))) return null
+  if (p.type === "start" || p.type === "close_room")
+    return { ...parsed.data, payload: { type: p.type } }
+  try {
+    const payload = decodeClientMessage(JSON.stringify(p))
+    return payload.type === "join" ? null : { ...parsed.data, payload }
+  } catch {
+    return null
+  }
+}
+export type PartyContext = {
+  version: 2
+  roomInstanceId: string
+  environment: string
+  raceId: number
+  hostVersion: number
+  hostId: string | null
+  course: "sunrise-scramble"
+}
+export type PartyServerMessage =
+  | (ServerMessage & PartyContext)
+  | (PartyContext &
+      (
+        | { type: "challenge"; expiresAtMs: number }
+        | {
+            type: "session"
+            you: string
+            resumeCredential: string
+            expiresAtMs: number
+            resumed: boolean
+          }
+        | { type: "authority"; members: readonly { id: string; connected: boolean }[] }
+      ))

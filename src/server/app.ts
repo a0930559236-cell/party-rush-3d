@@ -1,6 +1,6 @@
 /** API-only Worker. Static game assets continue to belong to GitHub Pages. */
 import { Hono } from "hono"
-import { PROTOCOL_VERSION } from "../shared/protocol"
+import { PARTY_PROTOCOL_VERSION } from "../shared/party-protocol"
 import { createAdminControl } from "./admin-control"
 import { createPublicRooms, type PublicRoomOptions } from "./public-rooms"
 import { leaseSchema } from "./room-directory"
@@ -69,11 +69,13 @@ export function createApp(options: PublicRoomOptions = {}) {
       return c.body(null, 204)
     })
   }
-  app.get("/api/health", (c) => c.json({ ok: true, version: PROTOCOL_VERSION }))
+  app.get("/api/health", (c) => c.json({ ok: true, version: PARTY_PROTOCOL_VERSION }))
   app.get("/api/status", (c) => c.json({ paused: !servingEnabled(c.env), resetsAt: null }))
 
   app.route("/", createPublicRooms(options))
   app.get("/ws/:code", async (c) => {
+    if (new URL(c.req.url).search !== "")
+      return jsonError(400, "query_forbidden", "WebSocket query parameters are not accepted")
     if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
       return jsonError(426, "upgrade_required", "Expected a WebSocket upgrade request")
     const code = c.req.param("code")

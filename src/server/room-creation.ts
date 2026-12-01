@@ -50,5 +50,14 @@ export async function initializeReservedRoom(env: GateEnv, lease: RoomLease): Pr
       "Room initialization and reservation cleanup did not complete",
     )
   }
-  return Response.json({ code: lease.code })
+  return Response.json({
+    code: lease.code,
+    ...(lease.owner === undefined
+      ? {}
+      : {
+          roomInstanceId: lease.owner.roomInstanceId,
+          environment: lease.owner.environment,
+          expiresAtMs: lease.owner.expiresAtMs,
+        }),
+  })
 }

@@ -29,6 +29,8 @@ export type RoomPlayer = {
 }
 
 export type RoomSnapshot = {
+  /** Network v2 rooms require an authenticated host's explicit start. */
+  readonly hostControlled?: boolean
   readonly code: RoomCode
   readonly phase: RoomPhase
   readonly seed: number
@@ -55,6 +57,7 @@ export type RoomAction =
   | { readonly kind: "state"; readonly id: PlayerId; readonly state: RemoteRunnerState }
   | { readonly kind: "finish"; readonly id: PlayerId; readonly timeMs: number }
   | { readonly kind: "restart"; readonly id: PlayerId }
+  | { readonly kind: "start"; readonly id: PlayerId }
   | { readonly kind: "tick" }
 
 export type RoomEffect =

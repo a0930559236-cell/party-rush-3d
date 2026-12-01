@@ -100,6 +100,7 @@ export class RoomSession {
   constructor(
     private readonly ports: SessionPorts,
     private readonly limits: RoomLimits = roomLimits(),
+    private readonly hostControlled = false,
   ) {}
 
   load(): Promise<void> {
@@ -141,7 +142,10 @@ export class RoomSession {
       await this.expire("room_expired", nowMs)
     }
     if (lease.expiresAtMs <= nowMs || lease.createdAtMs > nowMs) return false
-    this.room = createRoom(asRoomCode(lease.code), seed)
+    this.room = {
+      ...createRoom(asRoomCode(lease.code), seed),
+      ...(this.hostControlled ? { hostControlled: true } : {}),
+    }
     this.record = {
       v: 1,
       lease,
@@ -162,13 +166,15 @@ export class RoomSession {
     playerId: string,
     token: string,
     nowMs: number,
+    resume = false,
   ): Promise<string | null> {
     await this.load()
     if (this.record === null || this.room === null || this.record.lease.token !== token)
       return "room_not_found"
     if (await this.expired(nowMs)) return "room_not_found"
-    if (this.room.phase !== "lobby") return "race_in_progress"
-    if (nowMs >= this.record.lease.expiresAtMs) return "room_expired"
+    if (resume && !this.room.players.some((p) => p.id === playerId)) return "identity_expired"
+    if (!resume && this.room.phase !== "lobby") return "race_in_progress"
+    if (!resume && nowMs >= this.record.lease.expiresAtMs) return "room_expired"
     if (this.activeSockets().length >= this.limits.maxPlayers) return "room_full"
     if (this.record.connections >= this.limits.connectionsPerRoom) return "connection_limit"
     this.record = { ...this.record, connections: this.record.connections + 1 }
@@ -177,7 +183,7 @@ export class RoomSession {
       v: 1,
       playerId,
       token,
-      joined: false,
+      joined: resume,
       closed: false,
       round: this.record.round,
       openedAtMs: nowMs,
@@ -199,6 +205,72 @@ export class RoomSession {
     )
     await this.schedule(nowMs)
     return null
+  }
+
+  /** Private transport adapter access; never sent as a lease or capability on the wire. */
+  view(): RoomRecord | null {
+    return this.record === null || this.room === null ? null : { ...this.record, room: this.room }
+  }
+
+  async shutdown(reason: string, nowMs: number): Promise<void> {
+    await this.expire(reason, nowMs)
+  }
+
+  async retainPlayer(id: string, nowMs: number): Promise<void> {
+    if (this.room === null) return
+    this.room = {
+      ...this.room,
+      players: this.room.players.map((p) => (p.id === id ? { ...p, lastSeenMs: nowMs } : p)),
+    }
+    await this.persist()
+  }
+
+  async cancelCountdown(nowMs: number): Promise<void> {
+    if (this.room?.phase !== "countdown") return
+    this.room = {
+      ...this.room,
+      phase: "lobby",
+      phaseEndsAtMs: null,
+      players: this.room.players.map((p) => ({ ...p, ready: false })),
+    }
+    await this.persist()
+    await this.effects([
+      { kind: "broadcast", message: phaseMessage(this.room, nowMs) },
+      { kind: "broadcast", message: rosterMessage(this.room) },
+    ])
+  }
+
+  async start(id: string, nowMs: number): Promise<boolean> {
+    if (
+      this.record === null ||
+      this.room === null ||
+      nowMs + NET.countdownSec * 1000 >= this.record.lease.expiresAtMs ||
+      !(await this.canStart(nowMs))
+    )
+      return false
+    if (this.record === null || this.room === null) return false
+    const previous = this.room
+    const result = reduceRoom(previous, { kind: "start", id: asPlayerId(id) }, nowMs)
+    if (result.state === previous) return false
+    this.room = {
+      ...result.state,
+      players: result.state.players.map((p) => ({ ...p, state: null, lastSeenMs: nowMs })),
+    }
+    this.record = { ...this.record, round: this.record.round + 1 }
+    for (const socket of this.activeSockets()) {
+      const a = readAttachment(socket)
+      if (a !== null)
+        socket.serializeAttachment({
+          ...a,
+          round: this.record.round,
+          state: null,
+          lastSeenMs: nowMs,
+        })
+    }
+    await this.persist()
+    await this.effects(result.effects)
+    await this.schedule(nowMs)
+    return true
   }
 
   async message(socket: RoomSocket, raw: string | ArrayBuffer, nowMs: number): Promise<void> {
@@ -386,8 +458,26 @@ export class RoomSession {
     }
     if (this.room === null || this.record === null) return
     const previous = this.room
-    const reduction = reduceRoom(previous, { kind: "tick" }, nowMs)
-    this.room = reduction.state
+    // V2 transport owns the 30-second recovery window; its alarm removes expired identities.
+    const ticking =
+      this.hostControlled && previous.phase === "racing"
+        ? {
+            ...previous,
+            players: previous.players.map((p) => ({ ...p, lastSeenMs: nowMs })),
+          }
+        : previous
+    const reduction = reduceRoom(ticking, { kind: "tick" }, nowMs)
+    if (this.hostControlled && reduction.state.phase === "racing") {
+      this.room = {
+        ...reduction.state,
+        players: reduction.state.players.map((p) => ({
+          ...p,
+          lastSeenMs: previous.players.find((old) => old.id === p.id)?.lastSeenMs ?? p.lastSeenMs,
+        })),
+      }
+    } else {
+      this.room = reduction.state
+    }
     if (this.room !== previous) await this.persist()
     await this.effects(reduction.effects)
     if (this.room.players.length === 0 && this.activeSockets().length === 0) {

@@ -127,18 +127,23 @@ export async function verifyHostCredential(
     owner.roomInstanceId,
     owner.expiresAtMs,
   )
+  return equalDigest(owner.credentialHash, supplied.credentialHash)
+}
+
+/** Compare secret-derived hashes with native verification rather than an early-return string comparison. */
+export async function equalDigest(expected: string, supplied: string): Promise<boolean> {
   const algorithm = { name: "HMAC", hash: "SHA-256" }
   const challenge = new TextEncoder().encode("party-room-owner-verification-v1")
   const expectedKey = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(owner.credentialHash),
+    new TextEncoder().encode(expected),
     algorithm,
     false,
     ["verify"],
   )
   const suppliedKey = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(supplied.credentialHash),
+    new TextEncoder().encode(supplied),
     algorithm,
     false,
     ["sign"],

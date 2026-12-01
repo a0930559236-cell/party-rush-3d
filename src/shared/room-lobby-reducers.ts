@@ -97,7 +97,7 @@ export function reduceReady(
   }
   const effects: RoomEffect[] = [{ kind: "broadcast", message: rosterMessage(next) }]
   const everyoneReady = next.players.length >= 2 && next.players.every((p) => p.ready)
-  if (next.phase === "lobby" && everyoneReady) {
+  if (next.phase === "lobby" && everyoneReady && !next.hostControlled) {
     const endsAtMs = nowMs + NET.countdownSec * 1000
     next = { ...next, phase: "countdown", phaseEndsAtMs: endsAtMs }
     effects.push({ kind: "broadcast", message: phaseMessage(next, nowMs) })

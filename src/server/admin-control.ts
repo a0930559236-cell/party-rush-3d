@@ -2,6 +2,7 @@
 import { Hono } from "hono"
 import { z } from "zod"
 import type { GateEnv } from "./app"
+import { environmentSchema, hostProof, publicCreationSchema } from "./room-auth"
 import { createManagedRoom } from "./room-creation"
 import { creationCommandSchema, leaseSchema } from "./room-directory"
 import { IngressLimiter, jsonError, roomLimits, servingEnabled } from "./server-policy"
@@ -148,10 +149,23 @@ export function createAdminControl() {
     } catch {
       return jsonError(400, "invalid_creation_request", "Invalid creation request")
     }
-    const parsed = creationCommandSchema.safeParse(data)
+    const parsed = creationCommandSchema
+      .omit({ ownerProof: true, environment: true })
+      .extend({
+        hostCredential: publicCreationSchema.shape.hostCredential,
+      })
+      .safeParse(data)
     if (!parsed.success)
       return jsonError(400, "invalid_creation_request", "Invalid creation request")
-    return createManagedRoom(c.env, parsed.data)
+    const { hostCredential, ...command } = parsed.data
+    const environment = environmentSchema.safeParse(c.env.ENVIRONMENT)
+    if (!environment.success)
+      return jsonError(503, "environment_invalid", "Room creation unavailable")
+    return createManagedRoom(c.env, {
+      ...command,
+      ownerProof: await hostProof(hostCredential),
+      environment: environment.data,
+    })
   })
   return adminControl
 }

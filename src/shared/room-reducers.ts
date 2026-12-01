@@ -9,7 +9,9 @@
  * unit-testable in `bun test`.
  */
 
+import { NET } from "./constants"
 import { reduceJoin, reduceLeave, reduceReady } from "./room-lobby-reducers"
+import { phaseMessage } from "./room-messages"
 import { reduceFinish, reduceRestart, reduceStateUpdate, reduceTick } from "./room-race-reducers"
 import type { Reduction, RoomAction, RoomState } from "./room-types"
 import type { RoomCode } from "./types"
@@ -33,6 +35,22 @@ export function reduceRoom(state: RoomState, action: RoomAction, nowMs: number):
       return reduceFinish(state, action, nowMs)
     case "restart":
       return reduceRestart(state, action, nowMs)
+    case "start": {
+      if (
+        !state.hostControlled ||
+        state.phase !== "lobby" ||
+        state.players.length < 2 ||
+        !state.players.every((p) => p.ready) ||
+        !state.players.some((p) => p.id === action.id)
+      )
+        return { state, effects: [] }
+      const next = {
+        ...state,
+        phase: "countdown" as const,
+        phaseEndsAtMs: nowMs + NET.countdownSec * 1000,
+      }
+      return { state: next, effects: [{ kind: "broadcast", message: phaseMessage(next, nowMs) }] }
+    }
     case "tick":
       return reduceTick(state, nowMs)
     default:

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { hostProof } from "../src/server/room-auth"
 import { creationCommandSchema, RoomDirectory } from "../src/server/room-directory"
 import { PAGES_ORIGIN, roomLimits } from "../src/server/server-policy"
 import { controlFixture } from "./support/server-control-fixtures"
@@ -115,7 +116,7 @@ describe("staging management-only room creation", () => {
       expect(f.calls).toHaveLength(0)
     })
   }
-  test("valid authorization returns only a room code; two players join without management credentials", async () => {
+  test("valid authorization returns public room context; two players join without management credentials", async () => {
     const f = controlFixture(staging)
     const response = await f.create()
     expect(response.status).toBe(200)
@@ -124,7 +125,7 @@ describe("staging management-only room creation", () => {
     const body = await response.text()
     expect(body.includes(f.secret)).toBe(false)
     const parsed = JSON.parse(body) as { code: string }
-    expect(Object.keys(parsed)).toEqual(["code"])
+    expect(Object.keys(parsed)).toEqual(["code", "roomInstanceId", "environment", "expiresAtMs"])
     expect(parsed.code).toMatch(/^[A-HJ-NP-Z]{4}$/)
     expect(f.calls).toEqual(["/reserve", "/initialize", "/confirm"])
     const lease = f.rooms.get(parsed.code)?.lease
@@ -207,8 +208,15 @@ describe("staging management-only room creation", () => {
     const f = controlFixture(staging)
     const request = command()
     const { code } = (await (await f.create(request)).json()) as { code: string }
+    const credential = f.managedCredentials.get(request.requestId)
+    if (credential === undefined) throw new Error("Missing synthetic capability")
+    const internalRequest = {
+      ...request,
+      ownerProof: await hostProof(credential),
+      environment: "local" as const,
+    }
     const recovered = new RoomDirectory(f.directoryStorage, roomLimits(staging))
-    const replay = await recovered.reserve(TEST_NOW, undefined, request)
+    const replay = await recovered.reserve(TEST_NOW, undefined, internalRequest)
     expect(replay.kind).toBe("reserved")
     const lease = await recovered.lookup(code, TEST_NOW)
     if (lease === null) throw new Error("room missing")
@@ -217,7 +225,7 @@ describe("staging management-only room creation", () => {
       await new RoomDirectory(f.directoryStorage, roomLimits(staging)).reserve(
         TEST_NOW,
         undefined,
-        request,
+        internalRequest,
       ),
     ).toEqual({ kind: "limited", reason: "creation_request_used" })
   })

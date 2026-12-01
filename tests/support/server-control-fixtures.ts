@@ -1,6 +1,7 @@
 /** Real server logic with serialized in-memory DO transports and injectable failures. */
 import { createApp, type GateEnv } from "../../src/server/app"
 import { type PublicRoomOptions, publicDirectoryRequest } from "../../src/server/public-rooms"
+import { createHostCredential } from "../../src/server/room-auth"
 import {
   creationCommandSchema,
   leaseSchema,
@@ -27,6 +28,7 @@ export function controlFixture(limits: LimitEnv = {}, options: PublicRoomOptions
   >()
   const failedDeliveries = new Set<string>()
   const secret = `local-test-only-${crypto.randomUUID()}`
+  const managedCredentials = new Map<string, string>()
   let initialization: "ok" | "error" | "throw" = "ok"
   let cancellation: "ok" | "error" | "throw" = "ok"
   let initializeGate: Promise<void> | null = null
@@ -184,6 +186,7 @@ export function controlFixture(limits: LimitEnv = {}, options: PublicRoomOptions
     releases,
     failedDeliveries,
     secret,
+    managedCredentials,
     request,
     setTime: (value: number) => {
       nowMs = value
@@ -200,12 +203,15 @@ export function controlFixture(limits: LimitEnv = {}, options: PublicRoomOptions
     loseConfirmationOnce: () => {
       loseConfirmation = true
     },
-    create: (command = { requestId: crypto.randomUUID(), issuedAtMs: nowMs }) =>
-      request("/admin/rooms", {
+    create: (command = { requestId: crypto.randomUUID(), issuedAtMs: nowMs }) => {
+      const hostCredential = managedCredentials.get(command.requestId) ?? createHostCredential()
+      managedCredentials.set(command.requestId, hostCredential)
+      return request("/admin/rooms", {
         method: "POST",
         headers: { Authorization: `Bearer ${secret}` },
-        body: JSON.stringify(command),
-      }),
+        body: JSON.stringify({ ...command, hostCredential }),
+      })
+    },
     admin: (body: object) =>
       request("/admin/control", {
         method: "POST",

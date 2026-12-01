@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createApp, type GateEnv } from "../src/server/app"
+import { createHostCredential } from "../src/server/room-auth"
 import { PAGES_ORIGIN } from "../src/server/server-policy"
 import { TEST_LEASE } from "./support/server-fixtures"
 
@@ -54,7 +55,11 @@ function fixture(
         new Request("http://localhost:8787/admin/rooms", {
           method: "POST",
           headers: { Authorization: `Bearer ${secret}` },
-          body: JSON.stringify({ requestId: crypto.randomUUID(), issuedAtMs: Date.now() }),
+          body: JSON.stringify({
+            requestId: crypto.randomUUID(),
+            issuedAtMs: Date.now(),
+            hostCredential: createHostCredential(),
+          }),
         }),
         env,
       ),
@@ -70,7 +75,7 @@ describe("independent API characterization", () => {
     const f = fixture({ enabled: false })
     const response = await f.call("/api/health")
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ok: true, version: 1 })
+    expect(await response.json()).toEqual({ ok: true, version: 2 })
     expect(f.calls).toHaveLength(0)
   })
   test("authenticated POST /admin/rooms reserves and initializes before returning a four-letter code", async () => {
@@ -93,6 +98,11 @@ describe("independent API characterization", () => {
   })
   test("WebSocket without upgrade answers 426", async () => {
     expect((await fixture().call("/ws/BCDF", { headers: origin })).status).toBe(426)
+  })
+  test("WebSocket query parameters cannot carry credentials or reach a room", async () => {
+    const f = fixture()
+    expect((await f.call("/ws/BCDF?unsupported=1", { headers: upgrade })).status).toBe(400)
+    expect(f.calls).toHaveLength(0)
   })
   test("invalid room code answers 400 before accessing a namespace", async () => {
     const f = fixture()

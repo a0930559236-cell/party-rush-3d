@@ -1,8 +1,9 @@
 /** Cloudflare adapter; the testable session retains the existing shared reducer. */
 import { DurableObject } from "cloudflare:workers"
 import { z } from "zod"
+import { AuthenticatedRoomSession } from "./authenticated-session"
 import { leaseSchema } from "./room-directory"
-import { RoomSession, type RoomSocket } from "./room-session"
+import type { RoomSocket } from "./room-session"
 import {
   allowedOrigin,
   jsonError,
@@ -19,11 +20,11 @@ export type Env = PolicyEnv & {
 }
 
 export class RoomDurableObject extends DurableObject<Env> {
-  private readonly session: RoomSession
+  private readonly session: AuthenticatedRoomSession
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))
-    this.session = new RoomSession(
+    this.session = new AuthenticatedRoomSession(
       {
         storage: ctx.storage,
         sockets: () => ctx.getWebSockets(),
@@ -45,6 +46,7 @@ export class RoomDurableObject extends DurableObject<Env> {
           return controlSchema.parse(await response.json())
         },
       },
+      env.ENVIRONMENT,
       roomLimits(env),
     )
     void ctx.blockConcurrencyWhile(() => this.session.load())
@@ -83,6 +85,8 @@ export class RoomDurableObject extends DurableObject<Env> {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
         return jsonError(426, "upgrade_required", "Expected WebSocket")
       const origin = request.headers.get("Origin")
+      if (url.search !== "")
+        return jsonError(400, "query_forbidden", "WebSocket credentials belong in private messages")
       if (origin === null || !allowedOrigin(origin, request.url, this.env))
         return jsonError(403, "origin_forbidden", "WebSocket Origin is not allowed")
       if (!servingEnabled(this.env))

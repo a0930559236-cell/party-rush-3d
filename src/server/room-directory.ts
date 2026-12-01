@@ -25,6 +25,11 @@ export const creationCommandSchema = z
   .object({
     requestId: z.string().regex(/^[A-Za-z0-9_-]{16,80}$/),
     issuedAtMs: z.number().int().nonnegative(),
+    ownerProof: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    environment: z.enum(["local", "staging", "production"]).optional(),
   })
   .strict()
 export type CreationCommand = z.infer<typeof creationCommandSchema>
@@ -169,7 +174,11 @@ export class RoomDirectory {
     if (command !== undefined) {
       const previous = current.creationRequests.find((item) => item.requestId === command.requestId)
       if (previous !== undefined) {
-        if (previous.issuedAtMs !== command.issuedAtMs)
+        if (
+          previous.issuedAtMs !== command.issuedAtMs ||
+          previous.ownerProof !== command.ownerProof ||
+          previous.environment !== command.environment
+        )
           return { kind: "limited", reason: "creation_request_conflict" }
         const lease = current.leases.find(
           (item) =>
@@ -192,6 +201,11 @@ export class RoomDirectory {
     if (attempts >= this.limits.reservationAttemptsPerDay)
       return { kind: "limited", reason: "daily_attempts" }
     if (leases.length >= this.limits.activeRooms) return { kind: "limited", reason: "active_rooms" }
+    const ownerProof =
+      publicAttempt ??
+      (command?.ownerProof !== undefined && command.environment !== undefined
+        ? { credentialHash: command.ownerProof, environment: command.environment }
+        : null)
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const code = generateRoomCode(random)
       if (usedCodes.includes(code) || leases.some((lease) => lease.code === code)) continue
@@ -202,12 +216,12 @@ export class RoomDirectory {
         expiresAtMs: nowMs + this.limits.roomLifetimeMs,
         graceMs: this.limits.roomGraceMs,
         control: current.control,
-        ...(publicAttempt === undefined
+        ...(ownerProof === null
           ? {}
           : {
               owner: await bindRoomOwner(
-                publicAttempt.credentialHash,
-                publicAttempt.environment,
+                ownerProof.credentialHash,
+                ownerProof.environment,
                 crypto.randomUUID(),
                 nowMs + this.limits.roomLifetimeMs,
               ),
@@ -239,7 +253,10 @@ export class RoomDirectory {
   async lookup(code: string, nowMs: number): Promise<RoomLease | null> {
     await this.load()
     const lease = this.current().leases.find(
-      (lease) => lease.code === code && lease.confirmed && lease.expiresAtMs > nowMs,
+      (lease) =>
+        lease.code === code &&
+        lease.confirmed &&
+        (lease.owner === undefined ? lease.expiresAtMs : hardExpiry(lease)) > nowMs,
     )
     return lease === undefined ? null : leaseSchema.parse(lease)
   }
