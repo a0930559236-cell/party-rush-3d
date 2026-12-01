@@ -28,6 +28,9 @@ export type PolicyEnv = {
   readonly ADMIN_CONTROL_ENABLED?: string
   readonly ADMIN_API_TOKEN?: string
   readonly STAGING_TEST_ORIGIN?: string
+  readonly PUBLIC_ROOM_CREATION_ENABLED?: string
+  readonly TURNSTILE_SECRET_KEY?: string
+  readonly TURNSTILE_EXPECTED_HOSTNAME?: string
 } & LimitEnv
 export type LimitEnv = Partial<
   Record<

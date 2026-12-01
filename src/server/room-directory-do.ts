@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { z } from "zod"
+import { publicDirectoryRequest } from "./public-rooms"
 import { creationCommandSchema, RoomDirectory } from "./room-directory"
 import { jsonError, type LimitEnv, roomLimits } from "./server-policy"
 import { controlCommandSchema } from "./service-control"
@@ -14,6 +15,8 @@ export class RoomDirectoryDurableObject extends DurableObject<LimitEnv> {
   override fetch(request: Request): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const url = new URL(request.url)
+      const publicResult = await publicDirectoryRequest(this.directory, request, Date.now())
+      if (publicResult !== null) return publicResult
       if (request.method === "POST" && url.pathname === "/reserve") {
         const parsed = creationCommandSchema.safeParse(await request.json())
         if (!parsed.success)

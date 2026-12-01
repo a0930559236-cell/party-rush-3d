@@ -1,5 +1,6 @@
 /** Real server logic with serialized in-memory DO transports and injectable failures. */
 import { createApp, type GateEnv } from "../../src/server/app"
+import { type PublicRoomOptions, publicDirectoryRequest } from "../../src/server/public-rooms"
 import {
   creationCommandSchema,
   leaseSchema,
@@ -15,7 +16,7 @@ import {
 } from "../../src/server/service-control"
 import { MemoryStorage, TEST_NOW, TestSocket } from "./server-fixtures"
 
-export function controlFixture(limits: LimitEnv = {}) {
+export function controlFixture(limits: LimitEnv = {}, options: PublicRoomOptions = {}) {
   const directoryStorage = new MemoryStorage()
   const directory = new RoomDirectory(directoryStorage, roomLimits(limits))
   const calls: string[] = []
@@ -28,12 +29,16 @@ export function controlFixture(limits: LimitEnv = {}) {
   const secret = `local-test-only-${crypto.randomUUID()}`
   let initialization: "ok" | "error" | "throw" = "ok"
   let cancellation: "ok" | "error" | "throw" = "ok"
+  let initializeGate: Promise<void> | null = null
+  let loseConfirmation = false
   let nowMs = TEST_NOW
   let queue = Promise.resolve()
   async function directoryFetch(request: Request): Promise<Response> {
     const task = queue.then(async () => {
       const path = new URL(request.url).pathname
       calls.push(path)
+      const publicResult = await publicDirectoryRequest(directory, request, nowMs)
+      if (publicResult !== null) return publicResult
       if (path === "/reserve") {
         const result = await directory.reserve(
           nowMs,
@@ -85,10 +90,14 @@ export function controlFixture(limits: LimitEnv = {}) {
           status: (await directory.cancel(data.code, data.token)) ? 200 : 409,
         })
       }
-      if (path === "/confirm")
-        return new Response(null, {
-          status: (await directory.confirm(data.code, data.token)) ? 200 : 409,
-        })
+      if (path === "/confirm") {
+        const confirmed = await directory.confirm(data.code, data.token)
+        if (loseConfirmation) {
+          loseConfirmation = false
+          throw new Error("Synthetic lost confirmation response")
+        }
+        return new Response(null, { status: confirmed ? 200 : 409 })
+      }
       if (path === "/release") {
         await directory.release(data.code, data.token)
         releases.push(data.code)
@@ -116,6 +125,7 @@ export function controlFixture(limits: LimitEnv = {}) {
           const path = new URL(request.url).pathname
           calls.push(path)
           if (path === "/initialize") {
+            if (initializeGate !== null) await initializeGate
             if (initialization === "throw") throw new Error("init transport failed")
             if (initialization === "error") return new Response(null, { status: 409 })
             const lease = leaseSchema.parse(await request.json())
@@ -161,7 +171,7 @@ export function controlFixture(limits: LimitEnv = {}) {
       }),
     },
   }
-  const app = createApp()
+  const app = createApp({ ...options, now: options.now ?? (() => nowMs) })
   const request = (path: string, init: RequestInit = {}) =>
     app.fetch(new Request(`http://localhost:8787${path}`, init), env)
   return {
@@ -183,6 +193,12 @@ export function controlFixture(limits: LimitEnv = {}) {
     },
     failCancellation: (value: typeof cancellation) => {
       cancellation = value
+    },
+    gateInitialization: (gate: Promise<void>) => {
+      initializeGate = gate
+    },
+    loseConfirmationOnce: () => {
+      loseConfirmation = true
     },
     create: (command = { requestId: crypto.randomUUID(), issuedAtMs: nowMs }) =>
       request("/admin/rooms", {

@@ -2,6 +2,7 @@
 import { Hono } from "hono"
 import { PROTOCOL_VERSION } from "../shared/protocol"
 import { createAdminControl } from "./admin-control"
+import { createPublicRooms, type PublicRoomOptions } from "./public-rooms"
 import { leaseSchema } from "./room-directory"
 import {
   allowedOrigin,
@@ -17,7 +18,7 @@ type Namespace = { getByName(name: string): { fetch(request: Request): Promise<R
 export type GateEnv = PolicyEnv & { readonly ROOMS: Namespace; readonly DIRECTORY: Namespace }
 
 /** Factory isolates ingress counters in tests; these are not an account-wide budget. */
-export function createApp() {
+export function createApp(options: PublicRoomOptions = {}) {
   const app = new Hono<{ Bindings: GateEnv }>()
   const ingress = new IngressLimiter()
   app.use("*", async (c, next) => {
@@ -71,10 +72,7 @@ export function createApp() {
   app.get("/api/health", (c) => c.json({ ok: true, version: PROTOCOL_VERSION }))
   app.get("/api/status", (c) => c.json({ paused: !servingEnabled(c.env), resetsAt: null }))
 
-  // Public creation stays closed even with a forged Origin or an admin credential.
-  app.post("/api/rooms", () =>
-    jsonError(403, "host_creation_required", "Ask the organizer for a room code"),
-  )
+  app.route("/", createPublicRooms(options))
   app.get("/ws/:code", async (c) => {
     if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
       return jsonError(426, "upgrade_required", "Expected a WebSocket upgrade request")

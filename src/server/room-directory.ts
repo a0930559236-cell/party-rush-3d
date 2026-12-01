@@ -1,6 +1,17 @@
 /** This Worker's bounded registry and durable control state; never reads account analytics. */
 import { z } from "zod"
 import { generateRoomCode } from "../shared/room"
+import {
+  bindRoomOwner,
+  PUBLIC_PENDING_MS,
+  PUBLIC_RECEIPT_MS,
+  PUBLIC_REQUEST_MS,
+  PUBLIC_VERIFICATIONS_PER_DAY,
+  type PublicAttempt,
+  type PublicClaim,
+  type PublicReference,
+  roomOwnerSchema,
+} from "./room-auth"
 import { ROOM_CODE_PATTERN, type RoomLimits, roomLimits } from "./server-policy"
 import {
   type ControlCommand,
@@ -26,6 +37,7 @@ export const leaseSchema = z.object({
   expiresAtMs: z.number(),
   graceMs: z.number().int().min(0).max(120000).default(0),
   control: controlSchema.default(INITIAL_CONTROL),
+  owner: roomOwnerSchema.optional(),
 })
 export type RoomLease = z.infer<typeof leaseSchema>
 export const hardExpiry = (lease: RoomLease): number => lease.expiresAtMs + lease.graceMs
@@ -47,6 +59,9 @@ type DirectoryRecord = {
   readonly leases: readonly StoredLease[]
   readonly control: ServiceControl
   readonly receipts: readonly Receipt[]
+  readonly publicAttempts: readonly PublicAttempt[]
+  readonly publicDay: string
+  readonly publicCount: number
   readonly creationRequests: readonly (CreationCommand & {
     readonly code: string
     readonly token: string
@@ -70,6 +85,21 @@ export type ControlUpdate =
   | { readonly kind: "accepted"; readonly receipt: Receipt }
   | { readonly kind: "conflict" }
 
+export type PublicClaimResult =
+  | { readonly kind: "verify"; readonly claimId: string }
+  | { readonly kind: "pending" }
+  | { readonly kind: "complete"; readonly lease: RoomLease }
+  | {
+      readonly kind: "limited"
+      readonly reason:
+        | "creation_request_expired"
+        | "creation_request_conflict"
+        | "creation_request_used"
+        | "turnstile_replayed"
+        | "public_verification_limit"
+        | "service_paused"
+    }
+
 export class RoomDirectory {
   private record: DirectoryRecord | null = null
   private loaded: Promise<void> | null = null
@@ -91,6 +121,9 @@ export class RoomDirectory {
               control: INITIAL_CONTROL,
               receipts: [],
               creationRequests: [],
+              publicAttempts: [],
+              publicDay: "",
+              publicCount: 0,
             }
           : {
               ...stored,
@@ -99,6 +132,9 @@ export class RoomDirectory {
               control: stored.control ?? INITIAL_CONTROL,
               receipts: stored.receipts ?? [],
               creationRequests: stored.creationRequests ?? [],
+              publicAttempts: stored.publicAttempts ?? [],
+              publicDay: stored.publicDay ?? "",
+              publicCount: stored.publicCount ?? 0,
               leases: stored.leases.map((lease) => ({
                 ...leaseSchema.parse(lease),
                 confirmed: lease.confirmed ?? true,
@@ -120,6 +156,7 @@ export class RoomDirectory {
     nowMs: number,
     random: () => number = randomFloat,
     command?: CreationCommand,
+    publicAttempt?: PublicAttempt,
   ): Promise<Reservation> {
     await this.load()
     const current = this.current()
@@ -165,6 +202,16 @@ export class RoomDirectory {
         expiresAtMs: nowMs + this.limits.roomLifetimeMs,
         graceMs: this.limits.roomGraceMs,
         control: current.control,
+        ...(publicAttempt === undefined
+          ? {}
+          : {
+              owner: await bindRoomOwner(
+                publicAttempt.credentialHash,
+                publicAttempt.environment,
+                crypto.randomUUID(),
+                nowMs + this.limits.roomLifetimeMs,
+              ),
+            }),
       }
       await this.save({
         ...current,
@@ -173,6 +220,11 @@ export class RoomDirectory {
         attempts: attempts + 1,
         createdCount: createdCount + 1,
         leases: [...leases, { ...lease, confirmed: false, quotaDay: day }],
+        publicAttempts: current.publicAttempts.map((item) =>
+          item === publicAttempt
+            ? { ...item, status: "initializing", code, token: lease.token }
+            : item,
+        ),
         creationRequests: [
           ...current.creationRequests.filter(
             (item) => item.issuedAtMs >= nowMs - CREATION_REQUEST_MS,
@@ -191,6 +243,126 @@ export class RoomDirectory {
     )
     return lease === undefined ? null : leaseSchema.parse(lease)
   }
+
+  /** Called inside the DO's serialized request handler; no external I/O is held here. */
+  async claimPublic(claim: PublicClaim, nowMs: number): Promise<PublicClaimResult> {
+    await this.load()
+    if (claim.issuedAtMs > nowMs + 5000 || nowMs - claim.issuedAtMs > PUBLIC_REQUEST_MS)
+      return { kind: "limited", reason: "creation_request_expired" }
+    await this.reapPublic(nowMs)
+    const current = this.current()
+    if (!current.control.allowCreate) return { kind: "limited", reason: "service_paused" }
+    const previous = current.publicAttempts.find((item) => item.requestId === claim.requestId)
+    if (previous !== undefined) {
+      if (
+        previous.binding !== claim.binding ||
+        previous.turnstileHash !== claim.turnstileHash ||
+        previous.credentialHash !== claim.credentialHash ||
+        previous.environment !== claim.environment ||
+        previous.origin !== claim.origin ||
+        previous.hostname !== claim.hostname ||
+        previous.issuedAtMs !== claim.issuedAtMs
+      )
+        return { kind: "limited", reason: "creation_request_conflict" }
+      const lease = current.leases.find(
+        (item) => item.code === previous.code && item.token === previous.token,
+      )
+      if (lease?.confirmed && lease.expiresAtMs > nowMs)
+        return { kind: "complete", lease: leaseSchema.parse(lease) }
+      if (previous.status === "failed" || previous.status === "complete")
+        return { kind: "limited", reason: "creation_request_used" }
+      if (nowMs - previous.createdAtMs > PUBLIC_PENDING_MS) {
+        if (lease !== undefined) await this.cancel(lease.code, lease.token)
+        else await this.rejectPublic({ requestId: previous.requestId, claimId: previous.claimId })
+        return { kind: "limited", reason: "creation_request_used" }
+      }
+      return { kind: "pending" }
+    }
+    const retained = current.publicAttempts.filter(
+      (item) => nowMs - item.createdAtMs <= PUBLIC_RECEIPT_MS,
+    )
+    if (retained.some((item) => item.turnstileHash === claim.turnstileHash))
+      return { kind: "limited", reason: "turnstile_replayed" }
+    const day = new Date(nowMs).toISOString().slice(0, 10)
+    const count = current.publicDay === day ? current.publicCount : 0
+    if (count >= PUBLIC_VERIFICATIONS_PER_DAY || retained.length >= 128)
+      return { kind: "limited", reason: "public_verification_limit" }
+    const claimId = crypto.randomUUID()
+    await this.save({
+      ...current,
+      publicDay: day,
+      publicCount: count + 1,
+      publicAttempts: [...retained, { ...claim, claimId, createdAtMs: nowMs, status: "verifying" }],
+    })
+    return { kind: "verify", claimId }
+  }
+
+  /** Recover abandoned work on the next public request, without refunding confirmed rooms. */
+  private async reapPublic(nowMs: number): Promise<void> {
+    const current = this.current()
+    const stale = current.publicAttempts.filter(
+      (item) =>
+        (item.status === "verifying" || item.status === "initializing") &&
+        nowMs - item.createdAtMs > PUBLIC_PENDING_MS,
+    )
+    if (stale.length === 0) return
+    const abandoned = current.leases.filter(
+      (lease) =>
+        !lease.confirmed &&
+        stale.some((item) => item.code === lease.code && item.token === lease.token),
+    )
+    const refunds = abandoned.filter((lease) => lease.quotaDay === current.day).length
+    await this.save({
+      ...current,
+      leases: current.leases.filter((lease) => !abandoned.includes(lease)),
+      createdCount: Math.max(0, current.createdCount - refunds),
+      publicAttempts: current.publicAttempts.map((item) =>
+        stale.includes(item) ? { ...item, status: "failed" } : item,
+      ),
+    })
+  }
+
+  async reservePublic(
+    reference: PublicReference,
+    nowMs: number,
+  ): Promise<Reservation | { readonly kind: "pending" }> {
+    await this.load()
+    const attempt = this.current().publicAttempts.find(
+      (item) => item.requestId === reference.requestId,
+    )
+    if (
+      attempt === undefined ||
+      attempt.claimId !== reference.claimId ||
+      attempt.status === "failed"
+    )
+      return { kind: "limited", reason: "creation_request_used" }
+    if (attempt.status !== "verifying") return { kind: "pending" }
+    if (nowMs - attempt.createdAtMs > PUBLIC_PENDING_MS) {
+      await this.rejectPublic(reference)
+      return { kind: "limited", reason: "creation_request_expired" }
+    }
+    return this.reserve(
+      nowMs,
+      undefined,
+      { requestId: `public_${attempt.requestId}`, issuedAtMs: attempt.createdAtMs },
+      attempt,
+    )
+  }
+
+  async rejectPublic(reference: PublicReference): Promise<boolean> {
+    await this.load()
+    const current = this.current()
+    const attempt = current.publicAttempts.find((item) => item.requestId === reference.requestId)
+    if (attempt === undefined || attempt.claimId !== reference.claimId) return false
+    if (attempt.status !== "verifying") return attempt.status === "failed"
+    await this.save({
+      ...current,
+      publicAttempts: current.publicAttempts.map((item) =>
+        item === attempt ? { ...item, status: "failed" } : item,
+      ),
+    })
+    return true
+  }
   async confirm(code: string, token: string): Promise<boolean> {
     await this.load()
     const current = this.current()
@@ -207,6 +379,9 @@ export class RoomDirectory {
       leases: current.leases.map((lease) =>
         lease === found ? { ...lease, confirmed: true } : lease,
       ),
+      publicAttempts: current.publicAttempts.map((item) =>
+        item.code === code && item.token === token ? { ...item, status: "complete" } : item,
+      ),
     })
     return true
   }
@@ -220,6 +395,9 @@ export class RoomDirectory {
     await this.save({
       ...current,
       leases: current.leases.filter((lease) => lease !== found),
+      publicAttempts: current.publicAttempts.map((item) =>
+        item.code === code && item.token === token ? { ...item, status: "failed" } : item,
+      ),
       createdCount:
         found.quotaDay === current.day
           ? Math.max(0, current.createdCount - 1)

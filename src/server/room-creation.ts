@@ -1,6 +1,6 @@
-/** One shared initialization/compensation path, reachable only after management authentication. */
+/** Shared reservation and initialization compensation for authenticated creation paths. */
 import type { GateEnv } from "./app"
-import { type CreationCommand, leaseSchema } from "./room-directory"
+import { type CreationCommand, leaseSchema, type RoomLease } from "./room-directory"
 import { jsonError } from "./server-policy"
 
 export async function createManagedRoom(env: GateEnv, command: CreationCommand): Promise<Response> {
@@ -10,6 +10,11 @@ export async function createManagedRoom(env: GateEnv, command: CreationCommand):
   )
   if (!reserved.ok) return reserved
   const lease = leaseSchema.parse(await reserved.json())
+  return initializeReservedRoom(env, lease)
+}
+
+export async function initializeReservedRoom(env: GateEnv, lease: RoomLease): Promise<Response> {
+  const directory = env.DIRECTORY.getByName("party-rush-room-directory-v1")
   try {
     const initialized = await env.ROOMS.getByName(lease.code).fetch(
       new Request("https://room/initialize", { method: "POST", body: JSON.stringify(lease) }),
