@@ -6,7 +6,6 @@ import { strict as assert } from "node:assert"
 import { mkdir, readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
-import { PAGES_ORIGIN } from "../../src/server/server-policy"
 import { connect, runServerSmoke, send, waitFor } from "./server-smoke"
 
 async function main(): Promise<void> {
@@ -88,6 +87,7 @@ async function main(): Promise<void> {
   })
   const clients: Awaited<ReturnType<typeof connect>>[] = []
   try {
+    const testOrigin = config.env.staging.vars.STAGING_TEST_ORIGIN as string
     const base = await runtime.ready
     assert.equal(base.hostname, "127.0.0.1")
     const headers = { Authorization: `Bearer ${secret}` }
@@ -97,7 +97,7 @@ async function main(): Promise<void> {
       (
         await fetch(new URL("/admin/rooms", base), {
           method: "POST",
-          headers: { ...headers, Origin: PAGES_ORIGIN },
+          headers: { ...headers, Origin: testOrigin },
         })
       ).status,
       403,
@@ -106,7 +106,7 @@ async function main(): Promise<void> {
       (
         await fetch(new URL("/api/rooms", base), {
           method: "POST",
-          headers: { ...headers, Origin: PAGES_ORIGIN },
+          headers: { ...headers, Origin: testOrigin },
         })
       ).status,
       403,
@@ -130,7 +130,7 @@ async function main(): Promise<void> {
     console.log(
       "Staging-local managed creation: unauthorized, browser and public bypass rejected; authenticated replay retains one room PASS",
     )
-    await runServerSmoke(base.href, firstCode)
+    await runServerSmoke(base.href, firstCode, testOrigin)
     const created = await create()
     assert.equal(created.status, 200)
     const payload: unknown = await created.json()
@@ -142,8 +142,8 @@ async function main(): Promise<void> {
     )
     const code = payload.code,
       ws = `${base.origin.replace(/^http/, "ws")}/ws/${code}`
-    const a = await connect(ws),
-      b = await connect(ws)
+    const a = await connect(ws, testOrigin),
+      b = await connect(ws, testOrigin)
     clients.push(a, b)
     const welcome = await waitFor(a, (m) => m.type === "welcome")
     await waitFor(b, (m) => m.type === "welcome")

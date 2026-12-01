@@ -27,6 +27,7 @@ export type PolicyEnv = {
   readonly LOCAL_ORIGINS: string
   readonly ADMIN_CONTROL_ENABLED?: string
   readonly ADMIN_API_TOKEN?: string
+  readonly STAGING_TEST_ORIGIN?: string
 } & LimitEnv
 export type LimitEnv = Partial<
   Record<
@@ -104,6 +105,21 @@ const isLoopback = (hostname: string): boolean =>
 
 /** Local origins must be explicit AND the API must itself be running on loopback. */
 export function allowedOrigin(origin: string, requestUrl: string, env: PolicyEnv): boolean {
+  if (env.ENVIRONMENT === "staging") {
+    const configured = env.STAGING_TEST_ORIGIN
+    if (configured === undefined || origin !== configured || configured.includes("*")) return false
+    try {
+      const url = new URL(configured)
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.origin === configured &&
+        url.hostname !== "0.0.0.0" &&
+        url.hostname !== "[::]"
+      )
+    } catch {
+      return false
+    }
+  }
   if (origin === PAGES_ORIGIN) return true
   if (env.ENVIRONMENT !== "local" || !isLoopback(new URL(requestUrl).hostname)) return false
   if (

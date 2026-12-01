@@ -57,6 +57,7 @@ describe("staging management-only room creation", () => {
     for (const environment of ["local", "staging", "production"]) {
       const f = controlFixture(staging)
       f.env.ENVIRONMENT = environment
+      if (environment === "staging") f.env.STAGING_TEST_ORIGIN = PAGES_ORIGIN
       for (const headers of [
         {},
         { Origin: PAGES_ORIGIN },

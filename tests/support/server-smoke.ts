@@ -23,12 +23,12 @@ export async function waitFor(
   }
   throw new Error("Timed out waiting for local Worker message")
 }
-export async function connect(url: string): Promise<Client> {
+export async function connect(url: string, origin = PAGES_ORIGIN): Promise<Client> {
   // Bun supports custom handshake headers; the browser DOM constructor does not.
   const Socket = WebSocket as typeof WebSocket & {
     new (url: string, options: Bun.WebSocketOptions): WebSocket
   }
-  const socket = new Socket(url, { headers: { Origin: PAGES_ORIGIN } })
+  const socket = new Socket(url, { headers: { Origin: origin } })
   const client: Client = { socket, frames: [], cursor: 0 }
   socket.addEventListener("message", (event) => {
     if (typeof event.data === "string") client.frames.push(decodeServerMessage(event.data))
@@ -57,7 +57,11 @@ export async function connect(url: string): Promise<Client> {
 export const send = (client: Client, message: object): void =>
   client.socket.send(JSON.stringify(message))
 
-export async function runServerSmoke(baseUrl: string, roomCode?: string): Promise<void> {
+export async function runServerSmoke(
+  baseUrl: string,
+  roomCode?: string,
+  origin = PAGES_ORIGIN,
+): Promise<void> {
   const base = new URL(baseUrl)
   assert(
     base.protocol === "http:" && ["127.0.0.1", "localhost"].includes(base.hostname),
@@ -72,19 +76,19 @@ export async function runServerSmoke(baseUrl: string, roomCode?: string): Promis
   const preflight = await fetch(new URL("/api/rooms", base), {
     method: "OPTIONS",
     headers: {
-      Origin: PAGES_ORIGIN,
+      Origin: origin,
       "Access-Control-Request-Method": "POST",
       "Access-Control-Request-Headers": "Content-Type",
     },
   })
   assert.equal(preflight.status, 204)
-  assert.equal(preflight.headers.get("access-control-allow-origin"), PAGES_ORIGIN)
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin)
   const publicCreation = await fetch(new URL("/api/rooms", base), {
     method: "POST",
-    headers: { Origin: PAGES_ORIGIN },
+    headers: { Origin: origin },
   })
   assert.equal(publicCreation.status, 403)
-  assert.equal(publicCreation.headers.get("access-control-allow-origin"), PAGES_ORIGIN)
+  assert.equal(publicCreation.headers.get("access-control-allow-origin"), origin)
   assert(
     typeof roomCode === "string" && /^[A-HJ-NP-Z]{4}$/.test(roomCode),
     "Supply an admin-created room code",
@@ -93,9 +97,9 @@ export async function runServerSmoke(baseUrl: string, roomCode?: string): Promis
   const wsBase = base.origin.replace(/^http/, "ws")
   const clients: Client[] = []
   try {
-    const host = await connect(`${wsBase}/ws/${code}`)
+    const host = await connect(`${wsBase}/ws/${code}`, origin)
     clients.push(host)
-    const guest = await connect(`${wsBase}/ws/${code}`)
+    const guest = await connect(`${wsBase}/ws/${code}`, origin)
     clients.push(guest)
     const a = await waitFor(host, (m) => m.type === "welcome")
     const b = await waitFor(guest, (m) => m.type === "welcome")

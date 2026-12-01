@@ -89,6 +89,7 @@
       "vars": {
         "MULTIPLAYER_ENABLED": "false",
         "ENVIRONMENT": "staging",
+        "STAGING_TEST_ORIGIN": "http://172.20.10.2:4173",
         "LOCAL_ORIGINS": "",
         "ADMIN_CONTROL_ENABLED": "false",
         "ROOM_LIFETIME_SEC": "900",
