@@ -52,10 +52,17 @@ export class RoomDirectoryDurableObject extends DurableObject<LimitEnv> {
       if (request.method === "GET" && url.pathname === "/capacity")
         return Response.json(await this.directory.capacity(Date.now()))
       if (request.method === "POST" && url.pathname === "/runtime") {
-        const parsed = referenceSchema.safeParse(await request.json())
+        const parsed = referenceSchema
+          .extend({ humans: z.number().int().min(1).max(8), bots: z.boolean() })
+          .safeParse(await request.json())
         if (!parsed.success) return jsonError(400, "invalid_reference", "Invalid room reference")
         return Response.json(
-          await this.directory.chargeRuntime(parsed.data.code, parsed.data.token, Date.now()),
+          await this.directory.chargeRuntime(
+            parsed.data.code,
+            parsed.data.token,
+            Date.now(),
+            parsed.data,
+          ),
         )
       }
       if (request.method === "POST" && url.pathname === "/control") {

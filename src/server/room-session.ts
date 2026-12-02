@@ -34,7 +34,13 @@ import { buildResults, phaseMessage, rosterMessage } from "../shared/room-messag
 import { asPlayerId, asRoomCode, assertNever, RUNNER_STATES } from "../shared/types"
 import { botStates, createPartyBots, type PartyBots, stepPartyBots } from "./party-bots"
 import { hardExpiry, leaseSchema, type RecordStorage, type RoomLease } from "./room-directory"
-import { type RoomLimits, roomLimits, takeToken } from "./server-policy"
+import {
+  type RoomLimits,
+  type RuntimeLoad,
+  roomLimits,
+  runtimeChargeSeconds,
+  takeToken,
+} from "./server-policy"
 import { INITIAL_CONTROL, type ServiceControl } from "./service-control"
 
 const bucketSchema = z.object({ tokens: z.number(), atMs: z.number() })
@@ -95,6 +101,7 @@ export type RoomRecord = {
   readonly graceRace?: boolean
   readonly closingReason?: string
   readonly runtimeUntilMs?: number
+  readonly runtimeCharge?: number
   readonly budgetStopAtMs?: number
   readonly budgetStopReason?: string
 }
@@ -107,6 +114,7 @@ export type SessionPorts = {
   chargeRuntime?(
     lease: RoomLease,
     nowMs: number,
+    load?: RuntimeLoad,
   ): Promise<{ allowed: boolean; untilMs: number; resetsAtMs: number }>
 }
 
@@ -217,7 +225,17 @@ export class RoomSession {
     if (!resume && nowMs >= this.record.lease.expiresAtMs) return "room_expired"
     if (this.activeSockets().length >= this.limits.maxPlayers) return "room_full"
     if (this.record.connections >= this.limits.connectionsPerRoom) return "connection_limit"
-    if (!(await this.ensureRuntime(nowMs, true))) return this.runtimeFailure
+    const nextHumans =
+      this.room.players.filter((p) => !p.bot).length +
+      (this.room.players.some((p) => p.id === playerId) ? 0 : 1)
+    if (nextHumans > this.limits.maxPlayers) return "room_full"
+    if (
+      !(await this.ensureRuntime(nowMs, true, {
+        humans: nextHumans,
+        bots: this.room.players.some((p) => p.bot),
+      }))
+    )
+      return this.runtimeFailure
     if (this.record === null) return "room_not_found"
     this.record = { ...this.record, connections: this.record.connections + 1 }
     await this.persist()
@@ -284,7 +302,19 @@ export class RoomSession {
 
   async start(id: string, nowMs: number): Promise<boolean> {
     this.nowMs = nowMs
-    if (this.startFailure(nowMs) !== null || !(await this.ensureRuntime(nowMs))) return false
+    const humans = this.room?.players.filter((p) => !p.bot).length ?? 0
+    const plannedBots =
+      this.room?.players.some((p) => p.bot) ||
+      (this.record?.match?.settings.fillBots === true &&
+        this.record.match.settings.targetPlayers > humans)
+    if (
+      this.startFailure(nowMs) !== null ||
+      !(await this.ensureRuntime(nowMs, false, {
+        humans: Math.max(1, humans),
+        bots: plannedBots === true,
+      }))
+    )
+      return false
     if (
       this.record === null ||
       this.room === null ||
@@ -394,7 +424,11 @@ export class RoomSession {
       : null
   }
 
-  private async ensureRuntime(nowMs: number, force = false): Promise<boolean> {
+  private async ensureRuntime(
+    nowMs: number,
+    force = false,
+    requested?: RuntimeLoad,
+  ): Promise<boolean> {
     if (this.record === null || this.room === null) return false
     if (
       this.limits.runtimeSecondsPerDay === 0 ||
@@ -407,10 +441,16 @@ export class RoomSession {
       await this.expire(this.runtimeFailure, nowMs)
       return false
     }
-    if ((this.record.runtimeUntilMs ?? 0) > nowMs) return true
+    const load = requested ?? {
+      humans: Math.max(1, this.room.players.filter((p) => !p.bot).length),
+      bots: this.room.players.some((p) => p.bot),
+    }
+    const charge = runtimeChargeSeconds(load)
+    if ((this.record.runtimeUntilMs ?? 0) > nowMs && (this.record.runtimeCharge ?? 60) >= charge)
+      return true
     let grant: { allowed: boolean; untilMs: number } | undefined
     try {
-      grant = await this.ports.chargeRuntime?.(this.record.lease, nowMs)
+      grant = await this.ports.chargeRuntime?.(this.record.lease, nowMs, load)
     } catch {
       /* Fail closed; no unmetered fallback. */
     }
@@ -420,12 +460,15 @@ export class RoomSession {
       grant.untilMs > nowMs &&
       grant.untilMs <= nowMs + 60000
     ) {
-      this.record = { ...this.record, runtimeUntilMs: grant.untilMs }
+      this.record = { ...this.record, runtimeUntilMs: grant.untilMs, runtimeCharge: charge }
       await this.persist()
       return true
     }
     const reason = grant === undefined ? "runtime_budget_unavailable" : "runtime_budget_exhausted"
     this.runtimeFailure = reason
+    // A failed seat-cost upgrade refuses the newcomer, preserving the existing
+    // players' already-paid minute rather than closing their healthy room.
+    if (force && (this.record.runtimeUntilMs ?? 0) > nowMs) return false
     if (this.room.phase === "racing") {
       this.record = { ...this.record, budgetStopAtMs: nowMs + 200000, budgetStopReason: reason }
       await this.persist()
@@ -731,7 +774,26 @@ export class RoomSession {
     } else {
       this.room = reduction.state
     }
-    if (this.room !== previous) await this.persist()
+    const structural =
+      this.room.phase !== previous.phase ||
+      this.room.phaseEndsAtMs !== previous.phaseEndsAtMs ||
+      this.room.players.length !== previous.players.length ||
+      this.room.players.some((p, i) => {
+        const old = previous.players[i]
+        return (
+          !old ||
+          p.id !== old.id ||
+          p.name !== old.name ||
+          p.ready !== old.ready ||
+          p.finishedMs !== old.finishedMs ||
+          p.colorIndex !== old.colorIndex ||
+          p.bot !== old.bot ||
+          p.finishOrder !== old.finishOrder
+        )
+      })
+    const botCheckpoint =
+      (this.record.bots?.entries.length ?? 0) > 0 && nowMs - this.botSavedAtMs >= 1000
+    if (structural || botCheckpoint) await this.persist()
     await this.effects(reduction.effects)
     if (this.room.players.length === 0 && this.activeSockets().length === 0) {
       await this.expire("room_closed", nowMs)
@@ -856,7 +918,8 @@ export class RoomSession {
         deadlines.push(this.record.match.finishDeadlineMs)
       if (this.record.match !== undefined && this.record.match.finishDeadlineMs === null)
         deadlines.push((this.record.raceStartsAtMs ?? nowMs) + PARTY_ROUND_MS)
-      if ((this.record.bots?.entries.length ?? 0) > 0) deadlines.push(nowMs + 1000)
+      if (this.record.bots?.entries.some((e) => e.racer.finishedAtMs === null))
+        deadlines.push(nowMs + 1000)
       for (const p of this.room.players) {
         if (p.finishedMs === null) deadlines.push(p.lastSeenMs + NET.timeoutSec * 1000 + 1)
       }

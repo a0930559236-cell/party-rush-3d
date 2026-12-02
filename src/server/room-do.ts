@@ -45,11 +45,15 @@ export class RoomDurableObject extends DurableObject<Env> {
           if (!response.ok) throw new Error("control state unavailable")
           return controlSchema.parse(await response.json())
         },
-        chargeRuntime: async (lease) => {
+        chargeRuntime: async (lease, _now, load) => {
           const response = await env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
             new Request("https://directory/runtime", {
               method: "POST",
-              body: JSON.stringify({ code: lease.code, token: lease.token }),
+              body: JSON.stringify({
+                code: lease.code,
+                token: lease.token,
+                ...(load ?? { humans: 8, bots: true }),
+              }),
             }),
           )
           if (!response.ok) throw new Error("Runtime budget unavailable")

@@ -24,6 +24,25 @@ export const SERVER_LIMITS = {
 
 export const PAGES_ORIGIN = "https://a0930559236-cell.github.io"
 export const ROOM_CODE_PATTERN = /^[0-9]{4}$/
+
+export type RuntimeLoad = { readonly humans: number; readonly bots: boolean }
+/** Conservative equivalent seconds per minute, not a Cloudflare billing meter.
+ * AI retains full cost for its 1Hz checkpoint/alarm loop. Human-only rooms
+ * scale with capped inbound traffic, with a 25% floor for duration/overheads.
+ */
+export function runtimeChargeSeconds(load: RuntimeLoad): number {
+  if (
+    !Number.isInteger(load.humans) ||
+    load.humans < 1 ||
+    load.humans > 8 ||
+    typeof load.bots !== "boolean"
+  )
+    throw new Error("Invalid runtime workload")
+  if (load.bots) return 60
+  const perHuman = (SERVER_LIMITS.stateHz + SERVER_LIMITS.controlHz) / 20
+  const baseline = 8 * perHuman + 1 + 1 / 60
+  return Math.max(15, Math.ceil((60 * (load.humans * perHuman + 1 / 30 + 1 / 60)) / baseline))
+}
 export type PolicyEnv = {
   readonly MULTIPLAYER_ENABLED: string
   readonly ENVIRONMENT: string

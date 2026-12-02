@@ -12,7 +12,14 @@ import {
   type PublicReference,
   roomOwnerSchema,
 } from "./room-auth"
-import { type Bucket, type RoomLimits, roomLimits, takeToken } from "./server-policy"
+import {
+  type Bucket,
+  type RoomLimits,
+  type RuntimeLoad,
+  roomLimits,
+  runtimeChargeSeconds,
+  takeToken,
+} from "./server-policy"
 import {
   type ControlCommand,
   controlSchema,
@@ -73,7 +80,7 @@ type DirectoryRecord = {
   readonly creationGlobal: Bucket
   readonly runtimeDay: string
   readonly runtimeSeconds: number
-  readonly runtimeGrants: readonly { token: string; slot: number }[]
+  readonly runtimeGrants: readonly { token: string; slot: number; seconds?: number }[]
   readonly creationRequests: readonly (CreationCommand & {
     readonly code: string
     readonly token: string
@@ -503,6 +510,7 @@ export class RoomDirectory {
     code: string,
     token: string,
     nowMs: number,
+    load: RuntimeLoad = { humans: 8, bots: true },
   ): Promise<{ allowed: boolean; untilMs: number; resetsAtMs: number }> {
     await this.load()
     const current = this.current(),
@@ -518,15 +526,20 @@ export class RoomDirectory {
     if (this.limits.runtimeSecondsPerDay === 0) return { allowed: true, untilMs, resetsAtMs }
     const grants = current.runtimeDay === day ? current.runtimeGrants : [],
       used = current.runtimeDay === day ? current.runtimeSeconds : 0
-    if (grants.some((g) => g.token === token && g.slot === slot))
-      return { allowed: true, untilMs, resetsAtMs }
-    if (used + 60 > this.limits.runtimeSecondsPerDay)
+    const charge = runtimeChargeSeconds(load),
+      previous = grants.find((g) => g.token === token && g.slot === slot),
+      extra = Math.max(0, charge - (previous === undefined ? 0 : (previous.seconds ?? 60)))
+    if (extra === 0) return { allowed: true, untilMs, resetsAtMs }
+    if (used + extra > this.limits.runtimeSecondsPerDay)
       return { allowed: false, untilMs: nowMs, resetsAtMs }
     await this.save({
       ...current,
       runtimeDay: day,
-      runtimeSeconds: used + 60,
-      runtimeGrants: [...grants.filter((g) => g.slot === slot), { token, slot }],
+      runtimeSeconds: used + extra,
+      runtimeGrants: [
+        ...grants.filter((g) => g.slot === slot && g.token !== token),
+        { token, slot, seconds: charge },
+      ],
     })
     return { allowed: true, untilMs, resetsAtMs }
   }
@@ -544,6 +557,7 @@ export class RoomDirectory {
       roomsPerDay: this.limits.roomsPerDay || null,
       runtimeSecondsUsed: r.runtimeDay === day ? r.runtimeSeconds : 0,
       runtimeSecondsLimit: this.limits.runtimeSecondsPerDay || null,
+      runtimeAccounting: "weighted-equivalent-seconds",
       resetsAtMs: (Math.floor(nowMs / 86400000) + 1) * 86400000,
     }
   }
