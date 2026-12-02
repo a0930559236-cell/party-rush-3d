@@ -422,7 +422,15 @@ export class RoomSession {
       }
       await this.persist()
     }
-    await this.effects(reduction.effects)
+    const newlyFinished =
+      decoded.type === "finish" &&
+      previous.players.find((p) => p.id === updated.playerId)?.finishedMs === null &&
+      player?.finishedMs != null
+    await this.effects(
+      newlyFinished
+        ? [{ kind: "broadcast", message: rosterMessage(this.room) }, ...reduction.effects]
+        : reduction.effects,
+    )
     await this.schedule(nowMs)
   }
 

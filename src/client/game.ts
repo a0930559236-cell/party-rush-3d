@@ -1200,7 +1200,13 @@ export class Game {
     if (this.clock.phase === "racing")
       this.touchTiles(world, active ? [this.runner.sim, ...this.npcs.sims()] : this.npcs.sims())
 
-    runCrowdPass(active ? this.runner.sim : null, this.npcs, this.remotes, this.ports)
+    const finishedParty = this.director.currentMode === "party" && this.clock.phase === "finished"
+    runCrowdPass(
+      active && !finishedParty ? this.runner.sim : null,
+      this.npcs,
+      this.remotes,
+      this.ports,
+    )
 
     if (this.clock.phase === "racing") {
       if (run !== null) this.checkRound(run)

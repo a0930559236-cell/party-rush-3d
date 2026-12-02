@@ -102,7 +102,6 @@ export async function browserBinding(
   ])
 }
 type Turnstile = {
-  ready(callback: () => void): void
   render(element: HTMLElement, options: Record<string, unknown>): string
   remove(id: string): void
 }
@@ -115,15 +114,13 @@ function loadTurnstile(): Promise<Turnstile> {
     script.async = true
     script.onload = () => {
       const api = (globalThis as typeof globalThis & { turnstile?: Turnstile }).turnstile
-      if (api === undefined) {
-        clearTimeout(timer)
+      clearTimeout(timer)
+      if (api === undefined || typeof api.render !== "function") {
         reject(new PartyAccessError("turnstile_unavailable"))
         return
       }
-      api.ready(() => {
-        clearTimeout(timer)
-        resolve(api)
-      })
+      // onload runs after api.js initializes. ready() rejects async script loading.
+      resolve(api)
     }
     script.onerror = () => {
       clearTimeout(timer)

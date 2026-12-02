@@ -25,7 +25,15 @@ function assertStylesheetLoaded(): void {
 const FALLBACK_STYLE =
   "position:fixed;inset:0;display:grid;place-items:center;padding:32px;font:16px/1.5 system-ui,sans-serif;background:#fff2f2;color:#2a2440;text-align:center"
 
+let game: Game | null = null
+let fatal = false
+
 function paintFatal(message: string): void {
+  if (fatal) return
+  fatal = true
+  // Stop callbacks while their required UI still exists, preserving the first failure.
+  game?.dispose()
+  game = null
   const root = document.getElementById("app")
   if (root === null) {
     document.body.innerHTML = `<div id="boot-error" style="${FALLBACK_STYLE}"><div><h1>Party Rush 3D 無法啟動</h1><p>${message}</p></div></div>`
@@ -38,8 +46,8 @@ function boot(): void {
   const root = document.getElementById("app")
   if (root === null) throw new Error("The #app container is missing from the page.")
   assertStylesheetLoaded()
-  const game = new Game(root)
-  globalThis.addEventListener("pagehide", () => game.dispose(), { once: true })
+  game = new Game(root)
+  globalThis.addEventListener("pagehide", () => game?.dispose(), { once: true })
 }
 
 // no-excuse-ok: catch — top-level boundary; every failure must reach the user.

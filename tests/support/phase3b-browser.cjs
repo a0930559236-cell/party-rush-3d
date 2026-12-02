@@ -323,157 +323,165 @@ async function main() {
         document.getElementById("party-role").textContent.includes("你是房主"),
       )
     }
-    for (const c of clients) await c.page.locator("#ready-btn").click()
-    await host.waitForFunction(() => !document.getElementById("party-start").disabled)
-    await host.locator("#party-start").click()
-    const snapshots = await Promise.all(
-      clients.map(async (c) => {
-        await c.page.waitForFunction(() =>
-          ["countdown", "racing"].includes(window.wobble.state().phase),
-        )
-        return c.page.evaluate(() => window.wobble.state())
-      }),
+    const rounds = Number(
+      process.argv.find((arg) => arg.startsWith("--rounds="))?.split("=")[1] ?? 1,
     )
-    assert(
-      snapshots.every((s) => s.course === "sunrise-scramble" && s.npcs === 0),
-      "All clients must use Sunrise with zero local NPCs",
-    )
-    for (let i = 0; i < count; i++)
-      for (let j = i + 1; j < count; j++)
-        assert(
-          Math.hypot(
-            snapshots[i].position.x - snapshots[j].position.x,
-            snapshots[i].position.z - snapshots[j].position.z,
-          ) > 1.2,
-          "Spawn slots overlap",
-        )
-    if (count === 2) {
-      await host.waitForFunction(() => window.wobble.state().phase === "racing")
-      await host.keyboard.down("w")
-      await host.keyboard.press("Space")
-      await sleep(300)
-      await host.keyboard.press("ShiftRight")
-      await sleep(400)
-      await host.keyboard.up("w")
-      await guest.page.locator("#touch-jump").tap()
-      await sleep(300)
-      await guest.page.locator("#touch-dive").tap()
-    }
-    await Promise.all(clients.map((c) => c.page.evaluate(() => window.wobble.autopilot(true))))
-    console.log(
-      "Local browser " +
-        count +
-        " players: secure public create/join, host UI, fixed course and unique spawn grid PASS; racing with existing physics",
-    )
-    // The stock pilot resets its route when re-enabled. Once past the last checkpoint,
-    // finish using ordinary keyboard input instead of repeatedly resetting its waypoint.
-    // Never teleport, skip checkpoints, change AI/physics, or fabricate finish frames.
-    const finishDeadline = Date.now() + 180000
-    const manualDrivers = new Map()
-    let allFinished = false
-    while (Date.now() < finishDeadline) {
-      const current = await Promise.all(
-        clients.map((c) => c.page.evaluate(() => window.wobble.state())),
+    assert(Number.isInteger(rounds) && rounds >= 1 && rounds <= 3, "Invalid acceptance round count")
+    for (let round = 1; round <= rounds; round++) {
+      for (const c of clients) await c.page.locator("#ready-btn").click()
+      await host.waitForFunction(() => !document.getElementById("party-start").disabled)
+      await host.locator("#party-start").click()
+      const snapshots = await Promise.all(
+        clients.map(async (c) => {
+          await c.page.waitForFunction(() =>
+            ["countdown", "racing"].includes(window.wobble.state().phase),
+          )
+          return c.page.evaluate(() => window.wobble.state())
+        }),
       )
-      if (current.every((s) => s.screen === "finish")) {
-        allFinished = true
-        break
+      assert(
+        snapshots.every((s) => s.course === "sunrise-scramble" && s.npcs === 0),
+        "All clients must use Sunrise with zero local NPCs",
+      )
+      for (let i = 0; i < count; i++)
+        for (let j = i + 1; j < count; j++)
+          assert(
+            Math.hypot(
+              snapshots[i].position.x - snapshots[j].position.x,
+              snapshots[i].position.z - snapshots[j].position.z,
+            ) > 1.2,
+            "Spawn slots overlap",
+          )
+      if (count === 2) {
+        await host.waitForFunction(() => window.wobble.state().phase === "racing")
+        await host.keyboard.down("w")
+        await host.keyboard.press("Space")
+        await sleep(300)
+        await host.keyboard.press("ShiftRight")
+        await sleep(400)
+        await host.keyboard.up("w")
+        await guest.page.locator("#touch-jump").tap()
+        await sleep(300)
+        await guest.page.locator("#touch-dive").tap()
       }
-      // Real tabs clear held input on blur. Drive one focused tab at a time;
-      // parallel Playwright keyboard calls otherwise cancel each other's keys.
-      for (const [index, client] of clients.entries()) {
-        const state = current[index]
-        if (state.phase === "racing" && state.checkpoint >= 5 && state.raceMs > 45000) {
-          await client.page.bringToFront()
-          for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
-          let driver = manualDrivers.get(index)
-          if (!driver || state.position.y < -2) {
-            await client.page.evaluate(() => window.wobble.autopilot(false))
-            for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
-            await client.page.keyboard.press("r")
-            await client.page.waitForFunction(
-              () => {
-                const p = window.wobble.state().position
-                return Math.abs(p.x - 7.5) < 0.2 && Math.abs(p.z - 130) < 0.2
-              },
-              undefined,
-              { timeout: 3000 },
-            )
-            const before = await client.page.evaluate(() => window.wobble.state())
-            await client.page.keyboard.down("w")
-            await sleep(300)
-            const after = await client.page.evaluate(() => window.wobble.state())
-            driver = {
-              yaw: Math.atan2(
-                after.position.x - before.position.x,
-                after.position.z - before.position.z,
-              ),
-              previous: after.position,
-              forward: 1,
-              strafe: 0,
-            }
-            manualDrivers.set(index, driver)
-            await client.page.keyboard.up("w")
-            continue
-          }
-          // Keep the unobstructed probe heading: collision deflections are not camera rotation.
-          // Pick a free finish lane; the already finished racers remain solid, as in the game.
-          const finishedXs = current.filter((s) => s.phase === "finished").map((s) => s.position.x),
-            lane =
-              [9.9, 11.1, 3.8, 4.9, 6, 7.1, 8.2].find((x) =>
-                finishedXs.every((other) => Math.abs(other - x) > 1),
-              ) ?? 11.1,
-            targetX = state.position.z < 138.5 ? Math.min(9.9, Math.max(4.9, lane)) : lane,
-            targetZ =
-              Math.abs(state.position.x - targetX) > 0.6 && state.position.z < 133 ? 131 : 145,
-            angle = Math.atan2(targetX - state.position.x, targetZ - state.position.z) - driver.yaw,
-            forward = Math.cos(angle),
-            strafe = -Math.sin(angle)
-          driver.forward = Math.abs(forward) > 0.38 ? Math.sign(forward) : 0
-          driver.strafe = Math.abs(strafe) > 0.38 ? Math.sign(strafe) : 0
-          for (const [key, down] of [
-            ["w", driver.forward > 0],
-            ["s", driver.forward < 0],
-            ["d", driver.strafe > 0],
-            ["a", driver.strafe < 0],
-          ])
-            await client.page.keyboard[down ? "down" : "up"](key)
-          driver.previous = state.position
-          await client.page.keyboard.down("Space")
-          await sleep(200)
-          await client.page.keyboard.up("Space")
-          for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
+      await Promise.all(clients.map((c) => c.page.evaluate(() => window.wobble.autopilot(true))))
+      console.log(
+        "Local browser " +
+          count +
+          " players: secure public create/join, host UI, fixed course and unique spawn grid PASS; racing with existing physics",
+      )
+      // The stock pilot resets its route when re-enabled. Once past the last checkpoint,
+      // finish using ordinary keyboard input instead of repeatedly resetting its waypoint.
+      // Never teleport, skip checkpoints, change AI/physics, or fabricate finish frames.
+      const finishDeadline = Date.now() + 180000
+      const manualDrivers = new Map()
+      let allFinished = false
+      while (Date.now() < finishDeadline) {
+        const current = await Promise.all(
+          clients.map((c) => c.page.evaluate(() => window.wobble.state())),
+        )
+        if (current.every((s) => s.screen === "finish")) {
+          allFinished = true
+          break
         }
+        // Real tabs clear held input on blur. Drive one focused tab at a time;
+        // parallel Playwright keyboard calls otherwise cancel each other's keys.
+        for (const [index, client] of clients.entries()) {
+          const state = current[index]
+          if (state.phase === "racing" && state.checkpoint >= 5 && state.raceMs > 45000) {
+            await client.page.bringToFront()
+            for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
+            let driver = manualDrivers.get(index)
+            if (!driver || state.position.y < -2) {
+              await client.page.evaluate(() => window.wobble.autopilot(false))
+              for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
+              await client.page.keyboard.press("r")
+              await client.page.waitForFunction(
+                () => {
+                  const p = window.wobble.state().position
+                  return Math.abs(p.x - 7.5) < 0.2 && Math.abs(p.z - 130) < 0.2
+                },
+                undefined,
+                { timeout: 3000 },
+              )
+              const before = await client.page.evaluate(() => window.wobble.state())
+              await client.page.keyboard.down("w")
+              await sleep(300)
+              const after = await client.page.evaluate(() => window.wobble.state())
+              driver = {
+                yaw: Math.atan2(
+                  after.position.x - before.position.x,
+                  after.position.z - before.position.z,
+                ),
+                previous: after.position,
+                forward: 1,
+                strafe: 0,
+              }
+              manualDrivers.set(index, driver)
+              await client.page.keyboard.up("w")
+              continue
+            }
+            // Keep the unobstructed probe heading: collision deflections are not camera rotation.
+            // Verified finishers are visible but no longer obstruct an unfinished racer.
+            const targetX = 7.5,
+              targetZ =
+                Math.abs(state.position.x - targetX) > 0.6 && state.position.z < 133 ? 131 : 145,
+              angle =
+                Math.atan2(targetX - state.position.x, targetZ - state.position.z) - driver.yaw,
+              forward = Math.cos(angle),
+              strafe = -Math.sin(angle)
+            driver.forward = Math.abs(forward) > 0.38 ? Math.sign(forward) : 0
+            driver.strafe = Math.abs(strafe) > 0.38 ? Math.sign(strafe) : 0
+            for (const [key, down] of [
+              ["w", driver.forward > 0],
+              ["s", driver.forward < 0],
+              ["d", driver.strafe > 0],
+              ["a", driver.strafe < 0],
+            ])
+              await client.page.keyboard[down ? "down" : "up"](key)
+            driver.previous = state.position
+            await client.page.keyboard.down("Space")
+            await sleep(200)
+            await client.page.keyboard.up("Space")
+            for (const key of ["w", "a", "s", "d"]) await client.page.keyboard.up(key)
+          }
+        }
+        await sleep(500)
       }
-      await sleep(500)
+      assert(allFinished, "Browser race did not finish inside the unchanged acceptance deadline")
+      const results = await Promise.all(clients.map((c) => c.page.locator("#results").innerText()))
+      assert(
+        results.every((r) => r === results[0]),
+        "Clients must show identical official results",
+      )
+      assert.equal(await guest.page.locator("#restart-btn").isEnabled(), false)
+      await host.screenshot({
+        path: path.join(scratch, `race-${count}-round-${round}-results.png`),
+      })
+      await host.locator("#restart-btn").click()
+      await Promise.all(
+        clients.map((c) => c.page.waitForFunction(() => window.wobble.state().screen === "lobby")),
+      )
+      assert(
+        clients.every((c) => c.errors.length === 0),
+        "Browser exceptions detected",
+      )
+      summaries.push({
+        players: count,
+        round,
+        create: true,
+        join: true,
+        course: "sunrise-scramble",
+        npcs: 0,
+        uniqueSpawns: true,
+        resultsConsistent: true,
+        restart: true,
+        states: [...new Set(clients.flatMap((c) => [...c.states]))],
+      })
+      console.log(
+        `Local browser ${count} players round ${round}: identical official results and restart PASS`,
+      )
     }
-    assert(allFinished, "Browser race did not finish inside the unchanged acceptance deadline")
-    const results = await Promise.all(clients.map((c) => c.page.locator("#results").innerText()))
-    assert(
-      results.every((r) => r === results[0]),
-      "Clients must show identical official results",
-    )
-    assert.equal(await guest.page.locator("#restart-btn").isEnabled(), false)
-    await host.screenshot({ path: path.join(scratch, `race-${count}-results.png`) })
-    await host.locator("#restart-btn").click()
-    await Promise.all(
-      clients.map((c) => c.page.waitForFunction(() => window.wobble.state().screen === "lobby")),
-    )
-    assert(
-      clients.every((c) => c.errors.length === 0),
-      "Browser exceptions detected",
-    )
-    summaries.push({
-      players: count,
-      create: true,
-      join: true,
-      course: "sunrise-scramble",
-      npcs: 0,
-      uniqueSpawns: true,
-      resultsConsistent: true,
-      restart: true,
-      states: [...new Set(clients.flatMap((c) => [...c.states]))],
-    })
     if (count === 8) {
       await clients[0].context.close()
       console.log("Local browser host disconnected: waiting for the real 30-second transfer alarm")

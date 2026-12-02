@@ -92,6 +92,37 @@ test("original race roster preserves offline DNF and durable results for recover
   expect(restored.last("results").results).toEqual(rows)
 })
 
+test("verified finish is broadcast before the last racer finishes and duplicate finish stays silent", async () => {
+  const f = await authenticatedFixture(),
+    host = await f.join(true),
+    guest = await f.join()
+  for (const p of [host, guest]) await f.command(p, { type: "ready", ready: true })
+  await f.command(host, { type: "start" })
+  await f.session.alarm(TEST_NOW + 3000)
+  const before = guest.frames.length
+  await f.finish(host, TEST_NOW + 5000)
+  const frames = guest.frames.slice(before)
+  const roster = frames.findLast((m) => m.type === "roster")
+  expect(roster?.type).toBe("roster")
+  if (roster?.type !== "roster") throw new Error("Missing verified finish roster")
+  expect(roster.snapshot.players.find((p) => p.id === host.last("session").you)?.finishedMs).toBe(
+    2000,
+  )
+  expect(
+    roster.snapshot.players.find((p) => p.id === guest.last("session").you)?.finishedMs,
+  ).toBeNull()
+  expect(frames.some((m) => m.type === "results")).toBe(false)
+  const after = guest.frames.length
+  await f.command(host, { type: "finish", timeMs: 1 }, TEST_NOW + 5100)
+  expect(guest.frames.slice(after).some((m) => m.type === "roster")).toBe(false)
+  await f.recover()
+  const restored = await f.resume(host, TEST_NOW + 5200)
+  expect(
+    restored.last("welcome").snapshot.players.find((p) => p.id === host.last("session").you)
+      ?.finishedMs,
+  ).toBe(2000)
+})
+
 test("duplicate finishes remain idempotent while consuming the existing control budget", async () => {
   const f = await authenticatedFixture(),
     host = await f.join(true),

@@ -100,7 +100,8 @@
         "CONNECTIONS_PER_ROOM": "16",
         "MESSAGES_PER_CONNECTION": "17000",
         "RESERVATIONS_PER_DAY": "8",
-        "INGRESS_IP_BURST": "10"
+        "INGRESS_IP_BURST": "10",
+        "PUBLIC_ROOM_CREATION_ENABLED": "false"
       },
       "durable_objects": {
         "bindings": [

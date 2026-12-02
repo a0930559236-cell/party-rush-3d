@@ -13,7 +13,7 @@ import { asCheckpointIndex } from "../shared/types"
 import { RunnerView } from "./runner-view"
 
 type Sample = { readonly state: RemoteRunnerState; readonly atMs: number }
-type Entry = { readonly view: RunnerView; readonly buffer: Sample[] }
+type Entry = { readonly view: RunnerView; readonly buffer: Sample[]; finished: boolean }
 
 const BUFFER_LIMIT = 8
 
@@ -38,6 +38,7 @@ export class RemoteRunners {
   bodies(): CrowdBody[] {
     const out: CrowdBody[] = []
     for (const [id, entry] of this.entries) {
+      if (entry.finished) continue
       const latest = entry.buffer.at(-1)
       if (latest === undefined) continue
       out.push({
@@ -62,11 +63,15 @@ export class RemoteRunners {
     for (const player of snapshot.players) {
       if (player.id === selfId) continue
       alive.add(player.id)
-      if (this.entries.has(player.id)) continue
+      const existing = this.entries.get(player.id)
+      if (existing !== undefined) {
+        existing.finished = player.finishedMs !== null
+        continue
+      }
       const color = RUNNER_COLORS[player.colorIndex % RUNNER_COLORS.length] ?? RUNNER_COLORS[0]
       const view = new RunnerView(color, player.name)
       this.scene.add(view.group)
-      this.entries.set(player.id, { view, buffer: [] })
+      this.entries.set(player.id, { view, buffer: [], finished: player.finishedMs !== null })
     }
     for (const [id, entry] of this.entries) {
       if (alive.has(id)) continue
