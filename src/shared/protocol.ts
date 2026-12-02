@@ -81,7 +81,10 @@ export type ServerMessage =
 const vec3TupleSchema = z.tuple([z.number(), z.number(), z.number()])
 
 const playerIdSchema = z.string().min(1).transform(asPlayerId)
-const roomCodeSchema = z.string().min(1).transform(asRoomCode)
+const roomCodeSchema = z
+  .string()
+  .regex(/^[0-9]{4}$/)
+  .transform(asRoomCode)
 const runnerStateSchema = z.enum(RUNNER_STATES)
 const roomPhaseSchema = z.enum(ROOM_PHASES)
 
@@ -116,6 +119,7 @@ const remoteRunnerStateSchema = z.object({
 })
 
 const roomPlayerSchema = z.object({
+  bot: z.boolean().optional(),
   id: playerIdSchema,
   name: z.string(),
   colorIndex: z.number(),

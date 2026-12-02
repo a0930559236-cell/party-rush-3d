@@ -20,7 +20,7 @@ export const SERVER_LIMITS = {
 } as const
 
 export const PAGES_ORIGIN = "https://a0930559236-cell.github.io"
-export const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z]{4}$/
+export const ROOM_CODE_PATTERN = /^[0-9]{4}$/
 export type PolicyEnv = {
   readonly MULTIPLAYER_ENABLED: string
   readonly ENVIRONMENT: string

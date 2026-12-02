@@ -25,6 +25,8 @@ export type WobbleSnapshot = {
   /** party, or the solo mode: race / survival / trial. */
   readonly mode: string
   readonly course: string
+  /** Public winner names in the existing 3D ceremony, in ranked order. */
+  readonly podium?: readonly string[]
   readonly tournament: {
     readonly round: number
     readonly over: boolean

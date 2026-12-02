@@ -69,7 +69,7 @@ export class RemoteRunners {
         continue
       }
       const color = RUNNER_COLORS[player.colorIndex % RUNNER_COLORS.length] ?? RUNNER_COLORS[0]
-      const view = new RunnerView(color, player.name)
+      const view = new RunnerView(color, `${player.name}${player.bot ? " [AI]" : ""}`)
       this.scene.add(view.group)
       this.entries.set(player.id, { view, buffer: [], finished: player.finishedMs !== null })
     }
@@ -103,6 +103,11 @@ export class RemoteRunners {
 
   clear(): void {
     for (const [id, entry] of this.entries) this.remove(id, entry)
+  }
+
+  /** The existing ceremony supplies its own top-three figures. */
+  setVisible(visible: boolean): void {
+    for (const entry of this.entries.values()) entry.view.group.visible = visible
   }
 
   private remove(id: PlayerId, entry: Entry): void {

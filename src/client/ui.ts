@@ -10,6 +10,7 @@ import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS } from "../shared/medals"
 import type { RivalStrength } from "../shared/npc"
 import { RIVAL_STRENGTHS } from "../shared/npc"
+import { type MatchSettings, matchStandings, type PartyMatch } from "../shared/party-match"
 import type { RoomPhase, RoomSnapshot } from "../shared/room"
 import { OutfitPreview } from "./outfit-preview"
 import type { PartyAuthority } from "./party-link"
@@ -33,7 +34,12 @@ export type UiHandlers = {
   onRoundRetry(): void
   onOpenRecords(): void
   onClearRecords(): void
-  onPlayOnline(name: string, colorIndex: number, code: string | null): void
+  onPlayOnline(
+    name: string,
+    colorIndex: number,
+    code: string | null,
+    settings?: MatchSettings,
+  ): void
   onReady(ready: boolean): void
   onPartyStart?(): void
   onPartyClose?(): void
@@ -170,6 +176,7 @@ export class Ui {
     query<HTMLInputElement>(root, "#name-input").value = options.profile.name
     query<HTMLElement>(root, "#play-online").hidden = !options.online
     query<HTMLElement>(root, "#room-field").hidden = !options.online
+    query<HTMLElement>(root, "#party-settings").hidden = !options.online
     this.buildColorRow()
     this.buildChoices("#hat-row", HATS, HAT_LABELS, this.hat, (hat) => {
       this.hat = hat
@@ -388,12 +395,15 @@ export class Ui {
       this.handlers.onBackToMenu(),
     )
     query<HTMLButtonElement>(this.root, "#play-online").addEventListener("click", () => {
-      this.handlers.onPlayOnline(name(), this.colorIndex, null)
+      this.handlers.onPlayOnline(name(), this.colorIndex, null, {
+        fillBots: query<HTMLInputElement>(this.root, "#party-fill-bots").checked,
+        targetPlayers: Number(query<HTMLSelectElement>(this.root, "#party-target").value),
+      })
     })
     query<HTMLButtonElement>(this.root, "#join-room").addEventListener("click", () => {
       const code = roomInput.value.trim().toUpperCase()
-      if (code === "") {
-        this.setPartyStatus("請填房號。", false)
+      if (!/^[0-9]{4}$/.test(code)) {
+        this.setPartyStatus("請填四位數字房號。", false)
         return
       }
       this.handlers.onPlayOnline(name(), this.colorIndex, code)
@@ -698,8 +708,9 @@ export class Ui {
       const self =
         this.authority === null ? player.name === selfName : player.id === this.authority.you
       const host = this.authority?.context.hostId === player.id ? " 房主" : ""
-      const offline = this.authority?.members.find((m) => m.id === player.id)?.connected === false
-      item.innerHTML = `<span class="player__dot" style="--dot:${color}"></span><span class="player__name">${escapeHtml(player.name)}${self ? "（你）" : ""}${host}</span><span class="player__state">${offline ? "重新連線中" : player.ready ? "已準備" : "等待中"}</span>`
+      const offline =
+        !player.bot && this.authority?.members.find((m) => m.id === player.id)?.connected === false
+      item.innerHTML = `<span class="player__dot" style="--dot:${color}"></span><span class="player__name">${escapeHtml(player.name)}${self ? "（你）" : ""}${host} ${player.bot ? "[AI]" : "[真人]"}</span><span class="player__state">${offline ? "重新連線中" : player.ready ? "已準備" : "等待中"}</span>`
       list.append(item)
     }
     query<HTMLElement>(this.root, "#party-count").textContent =
@@ -718,6 +729,8 @@ export class Ui {
   }
   setPartyMode(enabled: boolean): void {
     this.partyMode = enabled
+    this.root.dataset.party = String(enabled)
+    if (!enabled) this.showPartyMatch(undefined)
     if (!enabled) {
       this.authority = null
       this.roomSnapshot = null
@@ -730,6 +743,7 @@ export class Ui {
     query<HTMLElement>(this.root, "#party-role").textContent =
       authority.context.hostId === authority.you ? "你是房主" : "等待房主開始"
     if (this.roomSnapshot !== null) this.setRoom(this.roomSnapshot, "")
+    this.showPartyMatch(authority.context.match)
     this.updatePartyControls()
   }
   setPartyStatus(text: string, connected: boolean): void {
@@ -747,9 +761,11 @@ export class Ui {
     start.disabled =
       !this.partyOnline ||
       this.roomSnapshot?.phase !== "lobby" ||
-      (this.roomSnapshot?.players.length ?? 0) < 2 ||
+      ((this.roomSnapshot?.players.length ?? 0) < 2 &&
+        this.authority?.context.match?.settings.fillBots !== true) ||
       !this.roomSnapshot?.players.every(
-        (p) => p.ready && this.authority?.members.some((m) => m.id === p.id && m.connected),
+        (p) =>
+          p.ready && (p.bot || this.authority?.members.some((m) => m.id === p.id && m.connected)),
       )
     query<HTMLButtonElement>(this.root, "#ready-btn").disabled = this.partyMode && !this.partyOnline
     query<HTMLButtonElement>(this.root, "#restart-btn").disabled =
@@ -791,6 +807,40 @@ export class Ui {
     )
   }
 
+  showPartyMatch(match: PartyMatch | undefined): void {
+    const board = query<HTMLElement>(this.root, "#party-scoreboard"),
+      label = query<HTMLElement>(this.root, "#party-round")
+    const final = match?.rounds.length === 3
+    this.root.dataset.partyFinal = String(final)
+    board.hidden = match === undefined
+    label.hidden = match === undefined
+    if (match === undefined) {
+      query<HTMLButtonElement>(this.root, "#restart-btn").textContent = "再玩一次"
+      board.textContent = ""
+      return
+    }
+    const rows = matchStandings(match)
+    const humans = this.roomSnapshot?.players.filter((p) => !p.bot).length ?? 0
+    const bots = this.roomSnapshot?.players.filter((p) => p.bot).length ?? 0
+    const ownPoints = rows.find((r) => r.id === this.authority?.you)?.points ?? 0
+    label.textContent = `房號 ${this.roomSnapshot?.code ?? ""} · 第 ${match.roundIndex + 1}/3 關 · 真人 ${humans} / AI ${bots} · 積分 ${ownPoints}`
+    board.textContent =
+      rows.length === 0
+        ? `三關積分賽，不淘汰。${match.settings.fillBots ? `開局補 AI 至 ${Math.max(humans, match.settings.targetPlayers)} 人。` : "不補 AI。"}`
+        : `累積積分：${rows.map((r) => `${r.name}${r.bot ? " [AI]" : ""} ${r.points} 分`).join("、")}`
+    query<HTMLButtonElement>(this.root, "#restart-btn").textContent = final ? "再玩三關" : "下一關"
+  }
+
+  setPartyFinishCountdown(match: PartyMatch | undefined, serverNowMs: number): void {
+    const label = query<HTMLElement>(this.root, "#party-finish-window")
+    const deadline = match?.finishDeadlineMs
+    label.hidden = deadline == null || match === undefined || match.rounds.length > match.roundIndex
+    if (label.hidden || deadline == null) return
+    const remaining = Math.max(0, Math.ceil((deadline - serverNowMs) / 1000))
+    const text = remaining > 0 ? `第一名已完賽！剩餘 ${remaining} 秒` : "時間到，等待伺服器結算…"
+    if (label.textContent !== text) label.textContent = text
+  }
+
   showRound(view: RoundView): void {
     query<HTMLElement>(this.root, "#round-kicker").textContent = view.kicker
     query<HTMLElement>(this.root, "#round-title").textContent = view.title
@@ -816,7 +866,7 @@ export class Ui {
         row.tag === undefined
           ? ""
           : `<span class="tag tag--${row.tag.tone}">${escapeHtml(row.tag.text)}</span>`
-      item.innerHTML = `<span class="results__place">${row.place}</span><span class="results__name">${escapeHtml(row.name)}${tag}</span><span class="results__time">${escapeHtml(row.detail)}</span>`
+      item.innerHTML = `<span class="results__place">${row.place === 0 ? "DNF" : row.place}</span><span class="results__name">${escapeHtml(row.name)}${tag}</span><span class="results__time">${escapeHtml(row.detail)}</span>`
       list.append(item)
     }
   }

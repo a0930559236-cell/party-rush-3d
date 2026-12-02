@@ -19,6 +19,8 @@ export type RemoteRunnerState = {
 }
 
 export type RoomPlayer = {
+  readonly bot?: boolean | undefined
+  readonly finishOrder?: number | undefined
   readonly id: PlayerId
   readonly name: string
   readonly colorIndex: number
@@ -42,6 +44,7 @@ export type RaceResult = {
   readonly id: PlayerId
   readonly name: string
   readonly timeMs: number | null
+  /** In series rooms, zero means DNF and is never a valid finishing rank. */
   readonly place: number
 }
 

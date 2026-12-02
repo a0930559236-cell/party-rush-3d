@@ -23,7 +23,7 @@ const remoteAlpha: RemoteRunnerState = {
 }
 
 const snapshot: RoomSnapshot = {
-  code: asRoomCode("WXYZ"),
+  code: asRoomCode("5678"),
   phase: "racing",
   seed: SEED,
   phaseEndsAtMs: null,
@@ -66,7 +66,7 @@ const clientMessages: readonly ClientMessage[] = [
 ]
 
 const serverMessages: readonly ServerMessage[] = [
-  { type: "welcome", you: asPlayerId("p-1"), room: asRoomCode("WXYZ"), seed: SEED, snapshot },
+  { type: "welcome", you: asPlayerId("p-1"), room: asRoomCode("5678"), seed: SEED, snapshot },
   { type: "roster", snapshot },
   { type: "phase", phase: "countdown", serverNowMs: 5000, phaseEndsAtMs: 8000, seed: SEED },
   { type: "phase", phase: "racing", serverNowMs: 8000, phaseEndsAtMs: null, seed: SEED },

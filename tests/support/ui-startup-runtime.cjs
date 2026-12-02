@@ -17,7 +17,7 @@ const server = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json")
     res.end(
       JSON.stringify({
-        version: 2,
+        version: 3,
         enabled: true,
         creationEnabled: true,
         siteKey: "local-public-site-key",
@@ -34,7 +34,7 @@ const server = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json")
     res.end(
       JSON.stringify({
-        code: "BCDF",
+        code: "4827",
         roomInstanceId: randomUUID(),
         environment: "staging",
         expiresAtMs: Date.now() + 60000,

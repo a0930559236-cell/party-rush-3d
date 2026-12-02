@@ -51,7 +51,12 @@ const widgetMock = `window.turnstile={ready:f=>f(),remove:()=>{},render:(element
 async function pageFor(index, mobile = false) {
   const context = await browser.newContext(
     mobile
-      ? { ...devices["iPhone 13"], viewport: { width: 844, height: 390 } }
+      ? {
+          ...devices["iPhone 13"],
+          viewport: process.argv.includes("--portrait")
+            ? { width: 390, height: 844 }
+            : { width: 844, height: 390 },
+        }
       : { viewport: { width: 640, height: 400 } },
   )
   await context.addInitScript(() => {
@@ -66,6 +71,8 @@ async function pageFor(index, mobile = false) {
   )
   const page = await context.newPage(),
     states = new Set(),
+    deadlines = new Map(),
+    roundResults = new Map(),
     codes = [],
     errors = []
   page.on("pageerror", (error) =>
@@ -77,6 +84,12 @@ async function pageFor(index, mobile = false) {
         const m = JSON.parse(payload.toString())
         if (m.type === "states") for (const p of m.players) states.add(p.st)
         if (m.type === "error") codes.push(m.code)
+        if (m.match?.finishDeadlineMs != null) deadlines.set(m.raceId, m.match.finishDeadlineMs)
+        if (m.type === "results")
+          roundResults.set(
+            m.raceId,
+            m.results.map((r) => ({ id: r.id, timeMs: r.timeMs, place: r.place })),
+          )
       } catch {
         /* Never record raw frames. */
       }
@@ -86,7 +99,7 @@ async function pageFor(index, mobile = false) {
   await page.waitForFunction(() => !!window.wobble)
   await page.locator("#name-input").fill(`Runner${index}`)
   page.fixtureCodes = codes
-  return { page, context, states, errors, codes }
+  return { page, context, states, errors, codes, deadlines, roundResults }
 }
 let origin
 async function main() {
@@ -203,6 +216,26 @@ async function main() {
     await page.waitForFunction(() => window.wobble.state().phase === "countdown")
     assert(client.errors.length === 0, "Solo browser exception")
     await page.screenshot({ path: path.join(scratch, "solo-regression.png") })
+    if (process.argv.includes("--survival")) {
+      await page.goto(`${origin}/?mode=survival&round=3&watch=1&rivals=hard`)
+      await page.waitForFunction(() => !!window.wobble)
+      await page.locator("#play-solo").click()
+      await page.waitForFunction(
+        () => {
+          const state = window.wobble.state()
+          return state.tournament?.over && state.podium?.length === 3 && state.screen === "round"
+        },
+        undefined,
+        { timeout: 150000 },
+      )
+      const survival = await page.evaluate(() => window.wobble.state())
+      assert.equal(survival.mode, "survival")
+      assert.equal(survival.course, "neon-city")
+      assert(survival.tournament.champion, "Original survival champion missing")
+      assert.equal(client.errors.length, 0)
+      await page.screenshot({ path: path.join(scratch, "survival-podium.png") })
+      console.log("Original solo survival final, original 3D podium, champion and summary PASS")
+    }
     console.log(
       JSON.stringify({
         status: "PASS",
@@ -251,6 +284,13 @@ async function main() {
       await host.evaluate(() => {
         window.__fixtureTurnstile = "success"
       })
+    }
+    const botTarget = Number(
+      process.argv.find((arg) => arg.startsWith("--bots="))?.split("=")[1] ?? 0,
+    )
+    if (botTarget > 0) {
+      await host.locator("#party-fill-bots").check()
+      await host.locator("#party-target").selectOption(String(botTarget))
     }
     await host.locator("#play-online").click()
     await host.waitForFunction(
@@ -340,8 +380,12 @@ async function main() {
         }),
       )
       assert(
-        snapshots.every((s) => s.course === "sunrise-scramble" && s.npcs === 0),
-        "All clients must use Sunrise with zero local NPCs",
+        snapshots.every(
+          (s) =>
+            s.course === ["sunrise-scramble", "frost-peaks", "neon-city"][round - 1] &&
+            s.npcs === 0,
+        ),
+        "All clients must use the authoritative round course without duplicate local NPCs",
       )
       for (let i = 0; i < count; i++)
         for (let j = i + 1; j < count; j++)
@@ -364,7 +408,14 @@ async function main() {
         await sleep(300)
         await guest.page.locator("#touch-dive").tap()
       }
-      await Promise.all(clients.map((c) => c.page.evaluate(() => window.wobble.autopilot(true))))
+      await Promise.all(
+        clients.map((c, i) =>
+          c.page.evaluate(
+            (active) => window.wobble.autopilot(active),
+            !(process.argv.includes("--force-dnf") && i === clients.length - 1),
+          ),
+        ),
+      )
       console.log(
         "Local browser " +
           count +
@@ -376,13 +427,35 @@ async function main() {
       const finishDeadline = Date.now() + 180000
       const manualDrivers = new Map()
       let allFinished = false
+      let checkedWindow = false
       while (Date.now() < finishDeadline) {
         const current = await Promise.all(
           clients.map((c) => c.page.evaluate(() => window.wobble.state())),
         )
-        if (current.every((s) => s.screen === "finish")) {
+        if (current.every((s) => s.screen === "finish" && (round !== 3 || s.podium?.length > 0))) {
           allFinished = true
           break
+        }
+        if (!checkedWindow && (await host.locator("#party-finish-window").isVisible())) {
+          let measured = false
+          for (const c of clients) {
+            // Results can arrive between browser calls. Measure visibility and both
+            // rectangles atomically; a hidden race HUD is not an overlapping HUD.
+            const layout = await c.page.evaluate(() => {
+              const hud = document.querySelector(".hud"),
+                bar = document.getElementById("party-bar")
+              if (!hud?.getClientRects().length || !bar?.getClientRects().length) return null
+              return {
+                bottom: bar.getBoundingClientRect().bottom,
+                top: hud.getBoundingClientRect().top,
+              }
+            })
+            if (layout !== null) {
+              measured = true
+              assert(layout.bottom <= layout.top, "Party status/deadline overlaps race HUD")
+            }
+          }
+          checkedWindow = measured
         }
         // Real tabs clear held input on blur. Drive one focused tab at a time;
         // parallel Playwright keyboard calls otherwise cancel each other's keys.
@@ -455,6 +528,28 @@ async function main() {
         "Clients must show identical official results",
       )
       assert.equal(await guest.page.locator("#restart-btn").isEnabled(), false)
+      const roundId = [...clients[0].roundResults.keys()].at(-1)
+      const official = clients[0].roundResults.get(roundId)
+      if (process.argv.includes("--force-dnf"))
+        assert(
+          official.some((r) => r.timeMs === null && r.place === 0),
+          "Held racer must be DNF when the server window closes",
+        )
+      assert(
+        official?.filter((r) => r.timeMs === null).every((r) => r.place === 0),
+        "DNF must have no valid finishing rank",
+      )
+      assert(
+        clients.every((c) => c.deadlines.get(roundId) === clients[0].deadlines.get(roundId)),
+        "Deadline differs between clients",
+      )
+      if (round === 3) {
+        for (const c of clients) {
+          const state = await c.page.evaluate(() => window.wobble.state())
+          assert.equal(state.podium.length, Math.min(3, Math.max(count, botTarget)))
+          assert.deepEqual(state.podium, (await host.evaluate(() => window.wobble.state())).podium)
+        }
+      }
       await host.screenshot({
         path: path.join(scratch, `race-${count}-round-${round}-results.png`),
       })
@@ -471,10 +566,13 @@ async function main() {
         round,
         create: true,
         join: true,
-        course: "sunrise-scramble",
+        course: snapshots[0].course,
+        serverBots: Math.max(0, botTarget - count),
         npcs: 0,
         uniqueSpawns: true,
         resultsConsistent: true,
+        synchronizedFinishWindow: true,
+        dnf: official.filter((r) => r.timeMs === null).length,
         restart: true,
         states: [...new Set(clients.flatMap((c) => [...c.states]))],
       })

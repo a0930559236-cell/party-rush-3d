@@ -41,7 +41,7 @@ export function buildResults(players: readonly RoomPlayer[]): readonly RaceResul
   const sorted = [...players].sort((a, b) => {
     if (a.finishedMs === null) return b.finishedMs === null ? 0 : 1
     if (b.finishedMs === null) return -1
-    return a.finishedMs - b.finishedMs
+    return a.finishedMs - b.finishedMs || (a.finishOrder ?? 0) - (b.finishOrder ?? 0)
   })
   return sorted.map((p, index) => ({
     id: p.id,

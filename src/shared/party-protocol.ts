@@ -1,5 +1,6 @@
 /** Authenticated network protocol. V1 is retained only for the offline reducer/client until Phase 3B. */
 import { z } from "zod"
+import { PARTY_COURSES, type PartyCourse, type PartyMatch, partyMatchSchema } from "./party-match"
 import {
   type ClientMessage,
   decodeClientMessage,
@@ -8,7 +9,7 @@ import {
   type ServerMessage,
 } from "./protocol"
 
-export const PARTY_PROTOCOL_VERSION = 2 as const
+export const PARTY_PROTOCOL_VERSION = 3 as const
 export const RECONNECT_MS = 30_000
 const capability = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
 const context = {
@@ -66,13 +67,14 @@ export function decodePartyCommand(raw: unknown): PartyCommand | null {
   }
 }
 export type PartyContext = {
-  version: 2
+  version: 3
   roomInstanceId: string
   environment: string
   raceId: number
   hostVersion: number
   hostId: string | null
-  course: "sunrise-scramble"
+  course: PartyCourse
+  match?: PartyMatch | undefined
   serverNowMs: number
   raceStartsAtMs: number | null
   grid: readonly string[]
@@ -101,7 +103,8 @@ export function decodePartyServerMessage(raw: string): PartyServerMessage {
         ...context,
         hostVersion: z.number().int().positive(),
         hostId: z.string().nullable(),
-        course: z.literal("sunrise-scramble"),
+        course: z.enum(PARTY_COURSES),
+        match: partyMatchSchema.optional(),
         serverNowMs: z.number(),
         raceStartsAtMs: z.number().nullable(),
         grid: z.array(z.string()).max(8),
@@ -139,7 +142,7 @@ export function decodePartyServerMessage(raw: string): PartyServerMessage {
       }
     return { ...decodeServerMessage(raw), ...meta }
   } catch {
-    throw new ProtocolError(["Invalid multiplayer v2 message"])
+    throw new ProtocolError(["Invalid multiplayer v3 message"])
   }
 }
 
@@ -147,8 +150,13 @@ export function decodePartyServerMessage(raw: string): PartyServerMessage {
 export function partySpawn(
   grid: readonly string[],
   id: string,
+  spawn: { x: number; y: number; z: number } = { x: 0, y: 1.1, z: 0 },
 ): { x: number; y: number; z: number } {
   const index = grid.indexOf(id)
   if (index < 0 || index >= 8) throw new Error("Missing multiplayer spawn slot")
-  return { x: ((index % 4) - 1.5) * 2, y: 1.1, z: -3 - Math.floor(index / 4) * 2 }
+  return {
+    x: spawn.x + ((index % 4) - 1.5) * 2,
+    y: spawn.y,
+    z: spawn.z - 3 - Math.floor(index / 4) * 2,
+  }
 }

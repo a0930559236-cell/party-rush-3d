@@ -105,7 +105,7 @@ describe("exact staging test Origin", () => {
     for (const other of [PAGES_ORIGIN, "http://172.20.10.2:4174", "null"]) {
       for (const request of [
         ["/api/status", { headers: { Origin: other } }],
-        ["/ws/BCDF", { headers: { Origin: other, Upgrade: "websocket" } }],
+        ["/ws/4827", { headers: { Origin: other, Upgrade: "websocket" } }],
       ] as const) {
         const response = await f.request(request[0], request[1])
         expect(response.status).toBe(403)

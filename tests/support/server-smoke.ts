@@ -90,7 +90,7 @@ export async function runServerSmoke(
   assert.equal(publicCreation.status, 403)
   assert.equal(publicCreation.headers.get("access-control-allow-origin"), origin)
   assert(
-    typeof roomCode === "string" && /^[A-HJ-NP-Z]{4}$/.test(roomCode),
+    typeof roomCode === "string" && /^[0-9]{4}$/.test(roomCode),
     "Supply an admin-created room code",
   )
   const code = roomCode

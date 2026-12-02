@@ -82,7 +82,7 @@ describe("opt-in public room creation", () => {
       "expiresAtMs",
       "roomInstanceId",
     ])
-    expect(payload.code).toMatch(/^[A-HJ-NP-Z]{4}$/)
+    expect(payload.code).toMatch(/^[0-9]{4}$/)
     const room = f.rooms.get(payload.code)
     if (room?.lease.owner === undefined) throw new Error("Owner binding missing")
     const owner = room.lease.owner
@@ -613,4 +613,29 @@ describe("public creation failure recovery and cross-boundary controls", () => {
     expect((await f.request(body)).status).toBe(409)
     expect(f.verificationCalls).toBe(1)
   })
+})
+
+test("room options are bound to the verified request and cannot be changed on replay", async () => {
+  const f = publicRoomFixture()
+  const body = await f.body({ matchSettings: { fillBots: true, targetPlayers: 4 } })
+  const first = await f.request(body)
+  expect(first.status).toBe(200)
+  const created = (await first.json()) as { code: string }
+  expect((await f.directory.lookup(created.code, TEST_NOW))?.matchSettings).toEqual({
+    fillBots: true,
+    targetPlayers: 4,
+  })
+  expect(
+    (await f.request({ ...body, matchSettings: { fillBots: false, targetPlayers: 8 } })).status,
+  ).toBe(409)
+  expect(f.verificationCalls).toBe(1)
+  expect(
+    (
+      await f.request({
+        ...body,
+        requestId: crypto.randomUUID(),
+        matchSettings: { fillBots: true, targetPlayers: 9 },
+      })
+    ).status,
+  ).toBe(400)
 })

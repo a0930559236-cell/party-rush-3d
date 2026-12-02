@@ -19,18 +19,18 @@ describe("parseServerTarget", () => {
     const target = parseServerTarget("same-origin")
     expect(multiplayerEnabled(target)).toBe(true)
     expect(apiUrl("/api/rooms", target)).toBe("/api/rooms")
-    expect(roomSocketUrl("ABCD", target, page)).toBe("wss://player.github.io/ws/ABCD")
+    expect(roomSocketUrl("1234", target, page)).toBe("wss://player.github.io/ws/1234")
   })
 
   test("a remote server is used for both HTTP and WebSocket", () => {
     const target = parseServerTarget("https://party-rush.example.workers.dev/")
     expect(apiUrl("/api/status", target)).toBe("https://party-rush.example.workers.dev/api/status")
-    expect(roomSocketUrl("WXYZ", target, page)).toBe("wss://party-rush.example.workers.dev/ws/WXYZ")
+    expect(roomSocketUrl("5678", target, page)).toBe("wss://party-rush.example.workers.dev/ws/5678")
   })
 
   test("plain http servers get plain ws", () => {
     const target = parseServerTarget("http://localhost:8787")
-    expect(roomSocketUrl("ABCD", target, page)).toBe("ws://localhost:8787/ws/ABCD")
+    expect(roomSocketUrl("1234", target, page)).toBe("ws://localhost:8787/ws/1234")
   })
 
   test("rejects anything that is not an http(s) URL", () => {

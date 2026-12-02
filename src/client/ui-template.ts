@@ -74,9 +74,14 @@ export const TEMPLATE = /* html */ `
       <button id="play-solo" class="btn btn--primary" type="button">開始遊戲</button>
       <button id="play-online" class="btn btn--secondary" type="button">開房間</button>
     </div>
+    <fieldset class="party-settings" id="party-settings">
+      <legend>多人三關積分賽</legend>
+      <label><input id="party-fill-bots" type="checkbox" /> 開局補 AI</label>
+      <label>目標總人數 <select id="party-target"><option value="2">2 人</option><option value="4">4 人</option><option value="8" selected>8 人</option></select></label>
+    </fieldset>
     <label class="field field--inline" id="room-field">
       <span class="field__label">房號</span>
-      <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="ABCD" autocomplete="off" />
+      <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="4827" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
       <button id="join-room" class="btn btn--secondary" type="button">加入房間</button>
     </label>
     <div class="menu-row">
@@ -224,6 +229,7 @@ export const TEMPLATE = /* html */ `
     <p class="roomcode">房號 <strong id="room-code">----</strong></p>
     <p class="panel__hint"><span id="party-role"></span> <span id="party-count"></span></p>
     <p class="panel__hint" id="party-hint">把房號告訴朋友。所有人準備後，房主開始比賽。</p>
+    <p class="panel__hint" id="party-scoreboard" hidden></p>
     <ul id="player-list" class="players"></ul>
     <div class="actions">
       <button id="ready-btn" class="btn btn--primary" type="button">我準備好了</button>
@@ -305,10 +311,14 @@ export const TEMPLATE = /* html */ `
 
 <div class="fps" id="fps" hidden></div>
 <div id="party-verification" hidden style="position:fixed;left:50%;top:25%;transform:translateX(-50%);z-index:100"></div>
-<div id="party-bar" hidden style="position:fixed;right:12px;top:8px;z-index:90;max-width:70%;background:#fff;color:#18323b;padding:6px;border-radius:12px;font-size:14px">
+<div id="party-bar" class="party-bar" hidden>
+  <div class="party-bar__text"><strong id="party-round" hidden></strong>
   <span id="party-connection" role="status" aria-live="polite"></span>
+  <strong id="party-finish-window" hidden></strong>
+  </div><div class="party-bar__actions">
   <button id="party-cancel" class="btn btn--ghost btn--small" type="button" hidden>停止</button>
   <button id="party-close" class="btn btn--ghost btn--small" type="button" hidden>關閉房間</button>
+  </div>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="banner" id="banner" hidden></div>

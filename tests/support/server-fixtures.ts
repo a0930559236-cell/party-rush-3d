@@ -8,7 +8,7 @@ import { decodeServerMessage, type ServerMessage } from "../../src/shared/protoc
 
 export const TEST_NOW = Date.parse("2026-11-30T12:00:00Z")
 export const TEST_LEASE: RoomLease = {
-  code: "BCDF",
+  code: "4827",
   token: "test-lease",
   createdAtMs: TEST_NOW,
   expiresAtMs: TEST_NOW + SERVER_LIMITS.roomLifetimeMs,

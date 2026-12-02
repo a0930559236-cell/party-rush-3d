@@ -1,10 +1,12 @@
 /** Synthetic in-memory capabilities; never print frames containing private session responses. */
 import { AuthenticatedRoomSession } from "../../src/server/authenticated-session"
+import { partyCourse } from "../../src/server/party-bots"
 import { bindRoomOwner, createHostCredential, hostProof } from "../../src/server/room-auth"
 import type { RoomLease } from "../../src/server/room-directory"
-import type { RoomSocket } from "../../src/server/room-session"
+import type { RoomRecord, RoomSocket } from "../../src/server/room-session"
 import { roomLimits } from "../../src/server/server-policy"
 import { INITIAL_CONTROL } from "../../src/server/service-control"
+import { type MatchSettings, PARTY_COURSES } from "../../src/shared/party-match"
 import type { PartyServerMessage } from "../../src/shared/party-protocol"
 import { SUNRISE_SCRAMBLE } from "../../src/shared/sunrise-scramble"
 import { MemoryStorage, TEST_LEASE, TEST_NOW } from "./server-fixtures"
@@ -35,6 +37,7 @@ export async function authenticatedFixture(
   maxPlayers = 8,
   graceMs = 0,
   lifetimeMs = TEST_LEASE.expiresAtMs - TEST_NOW,
+  matchSettings?: MatchSettings,
 ) {
   const storage = new MemoryStorage(),
     sockets: PartySocket[] = [],
@@ -48,6 +51,7 @@ export async function authenticatedFixture(
     TEST_NOW + lifetimeMs,
   )
   const lease = {
+    ...(matchSettings === undefined ? {} : { matchSettings }),
     ...TEST_LEASE,
     token: crypto.randomUUID(),
     owner,
@@ -96,7 +100,7 @@ export async function authenticatedFixture(
     await session.message(
       socket,
       JSON.stringify({
-        version: 2,
+        version: 3,
         roomInstanceId: instance,
         environment: "local",
         raceId: frame.raceId,
@@ -123,10 +127,22 @@ export async function authenticatedFixture(
     return socket
   }
   async function finish(socket: PartySocket, now: number, timeMs = 1000) {
-    const point = SUNRISE_SCRAMBLE.finish.center
+    const record = await storage.get<RoomRecord>("room")
+    const course =
+      record?.match === undefined
+        ? SUNRISE_SCRAMBLE
+        : partyCourse(PARTY_COURSES[record.match.roundIndex] ?? PARTY_COURSES[0])
+    const point = course.finish.center
     await command(
       socket,
-      { type: "state", p: [point.x, point.y, point.z], v: [0, 0, 0], yaw: 0, st: "idle", cp: 5 },
+      {
+        type: "state",
+        p: [point.x, point.y, point.z],
+        v: [0, 0, 0],
+        yaw: 0,
+        st: "idle",
+        cp: course.checkpoints.at(-1)?.index ?? 0,
+      },
       now,
     )
     await command(socket, { type: "finish", timeMs }, now)
@@ -160,7 +176,7 @@ export async function authenticatedFixture(
 export function auth(challenge: PartyServerMessage) {
   return {
     type: "authenticate",
-    version: 2,
+    version: 3,
     roomInstanceId: challenge.roomInstanceId,
     environment: challenge.environment,
     raceId: challenge.raceId,

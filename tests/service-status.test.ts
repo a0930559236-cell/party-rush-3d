@@ -80,8 +80,8 @@ describe("fetchServiceStatus", () => {
 
 describe("createRoom", () => {
   test("returns the room code on success", async () => {
-    const fetcher = stubFetch(async () => jsonResponse(200, { code: "ABCD" }))
-    await expect(createRoom(fetcher)).resolves.toBe("ABCD")
+    const fetcher = stubFetch(async () => jsonResponse(200, { code: "1234" }))
+    await expect(createRoom(fetcher)).resolves.toBe("1234")
   })
 
   test("throws a budget-pause NetworkError carrying the reset day", async () => {

@@ -1,5 +1,6 @@
 /** V2 orchestration. Capabilities stay inside this private transport layer. */
 import { z } from "zod"
+import type { MatchSettings } from "../shared/party-match"
 import type { PartyContext, PartyServerMessage } from "../shared/party-protocol"
 import type { ClientMessage } from "../shared/protocol"
 import type { RaceResult, RemoteRunnerState, RoomPhase, RoomSnapshot } from "../shared/room"
@@ -39,7 +40,7 @@ export type PartyEvents = {
   onStatus?(text: string, connected: boolean): void
 }
 const recoverySchema = z.object({
-  code: z.string().regex(/^[A-HJ-NP-Z]{4}$/),
+  code: z.string().regex(/^[0-9]{4}$/),
   name: z.string().min(1).max(16),
   colorIndex: z.number().int().min(0).max(7),
   credential: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -77,7 +78,7 @@ const terminal = new Set([
   "protocol_upgrade_required",
 ])
 const publicContext = (m: PartyContext): PartyContext => ({
-  version: 2,
+  version: 3,
   roomInstanceId: m.roomInstanceId,
   environment: m.environment,
   raceId: m.raceId,
@@ -87,6 +88,7 @@ const publicContext = (m: PartyContext): PartyContext => ({
   serverNowMs: m.serverNowMs,
   raceStartsAtMs: m.raceStartsAtMs,
   grid: [...m.grid],
+  ...(m.match === undefined ? {} : { match: m.match }),
 })
 
 export class PartyLink {
@@ -152,7 +154,7 @@ export class PartyLink {
       /* Never log a credential. */
     }
   }
-  async join(code: string | null, join: ClientMessage): Promise<void> {
+  async join(code: string | null, join: ClientMessage, settings?: MatchSettings): Promise<void> {
     if (this.busy || join.type !== "join") return
     this.cancel()
     const generation = ++this.generation
@@ -167,12 +169,12 @@ export class PartyLink {
       this.createdInstance = undefined
       let hostCredential: string | undefined
       if (code === null) {
-        const created = await this.access.create(this.controller.signal)
+        const created = await this.access.create(this.controller.signal, settings)
         code = created.code
         hostCredential = created.hostCredential
         this.createdInstance = created.roomInstanceId
       }
-      if (!/^[A-HJ-NP-Z]{4}$/.test(code)) throw new PartyAccessError("room_not_found")
+      if (!/^[0-9]{4}$/.test(code)) throw new PartyAccessError("room_not_found")
       this.code = code
       const saved =
         this.recovery?.code === code && this.recovery.environment === config.environment
@@ -317,7 +319,13 @@ export class PartyLink {
       })
   }
   private dispatch(message: PartyServerMessage): void {
-    this.contextValue = publicContext(message)
+    const previousMatch = this.contextValue?.match
+    this.contextValue = {
+      ...publicContext(message),
+      ...(message.match === undefined && previousMatch !== undefined
+        ? { match: previousMatch }
+        : {}),
+    }
     if (this.recovery !== null) this.recovery.raceId = message.raceId
     switch (message.type) {
       case "challenge":
@@ -364,6 +372,7 @@ export class PartyLink {
       case "roster":
         if (this.online) this.events.onRoster(message.snapshot)
         else this.pendingRoster = message.snapshot
+        this.authority()
         return
       case "phase":
         if (message.phase === "lobby") this.status("已連線", this.online)
@@ -384,6 +393,7 @@ export class PartyLink {
         if (this.online) this.events.onStates(message.players)
         return
       case "results":
+        this.authority()
         this.events.onResults(message.results)
         return
       case "error":

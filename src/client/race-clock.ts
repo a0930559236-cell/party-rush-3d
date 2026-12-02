@@ -22,6 +22,10 @@ export class RaceClock {
     return this.elapsedMs
   }
 
+  get serverNowMs(): number {
+    return Date.now() + this.serverOffsetMs
+  }
+
   /** True whenever player input must be ignored. */
   get locked(): boolean {
     return this.state !== "racing"

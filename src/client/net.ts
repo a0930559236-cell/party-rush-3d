@@ -127,7 +127,7 @@ export class NetClient {
             socket.send(
               JSON.stringify({
                 type: "authenticate",
-                version: 2,
+                version: 3,
                 roomInstanceId: message.roomInstanceId,
                 environment: message.environment,
                 raceId: message.raceId,
@@ -182,7 +182,7 @@ export class NetClient {
       return
     socket.send(
       JSON.stringify({
-        version: 2,
+        version: 3,
         roomInstanceId: this.context.roomInstanceId,
         environment: this.context.environment,
         raceId: this.context.raceId,

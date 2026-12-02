@@ -1,5 +1,6 @@
 /** This Worker's bounded registry and durable control state; never reads account analytics. */
 import { z } from "zod"
+import { DEFAULT_MATCH_SETTINGS, matchSettingsSchema } from "../shared/party-match"
 import { generateRoomCode } from "../shared/room"
 import {
   bindRoomOwner,
@@ -12,7 +13,7 @@ import {
   type PublicReference,
   roomOwnerSchema,
 } from "./room-auth"
-import { ROOM_CODE_PATTERN, type RoomLimits, roomLimits } from "./server-policy"
+import { type RoomLimits, roomLimits } from "./server-policy"
 import {
   type ControlCommand,
   controlSchema,
@@ -36,13 +37,15 @@ export type CreationCommand = z.infer<typeof creationCommandSchema>
 export const CREATION_REQUEST_MS = 60_000
 
 export const leaseSchema = z.object({
-  code: z.string().regex(ROOM_CODE_PATTERN),
+  // Legacy leases must remain readable for cleanup; public ingress is numeric-only.
+  code: z.string().regex(/^(?:[0-9]{4}|[A-HJ-NP-Z]{4})$/),
   token: z.string().min(1),
   createdAtMs: z.number(),
   expiresAtMs: z.number(),
   graceMs: z.number().int().min(0).max(120000).default(0),
   control: controlSchema.default(INITIAL_CONTROL),
   owner: roomOwnerSchema.optional(),
+  matchSettings: matchSettingsSchema.optional(),
 })
 export type RoomLease = z.infer<typeof leaseSchema>
 export const hardExpiry = (lease: RoomLease): number => lease.expiresAtMs + lease.graceMs
@@ -211,6 +214,9 @@ export class RoomDirectory {
       if (usedCodes.includes(code) || leases.some((lease) => lease.code === code)) continue
       const lease: RoomLease = {
         code,
+        ...(publicAttempt === undefined
+          ? {}
+          : { matchSettings: publicAttempt.matchSettings ?? DEFAULT_MATCH_SETTINGS }),
         token: crypto.randomUUID(),
         createdAtMs: nowMs,
         expiresAtMs: nowMs + this.limits.roomLifetimeMs,

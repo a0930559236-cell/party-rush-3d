@@ -1,12 +1,13 @@
 /**
- * Room code generation: four letters drawn from an unambiguous alphabet
- * (no I/O, easy to read out loud).
+ * Room code generation: four decimal digits, kept as a string to preserve leading zeros.
  */
 
 import type { RoomCode } from "./types"
 import { asRoomCode } from "./types"
 
-const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ" as const
+export const ROOM_CODE_PATTERN = /^[0-9]{4}$/
+
+const ROOM_CODE_ALPHABET = "0123456789" as const
 
 export function generateRoomCode(random: () => number): RoomCode {
   let code = ""

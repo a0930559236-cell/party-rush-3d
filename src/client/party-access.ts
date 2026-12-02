@@ -1,9 +1,10 @@
 /** Public room access only. No management credential or server Secret is imported here. */
 import { z } from "zod"
+import { DEFAULT_MATCH_SETTINGS, type MatchSettings } from "../shared/party-match"
 import { apiUrl } from "./server-config"
 
 export const publicConfigSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   enabled: z.boolean(),
   creationEnabled: z.boolean(),
   siteKey: z.string().nullable(),
@@ -13,7 +14,7 @@ export const publicConfigSchema = z.object({
 })
 export type PublicConfig = z.infer<typeof publicConfigSchema>
 const roomSchema = z.object({
-  code: z.string().regex(/^[A-HJ-NP-Z]{4}$/),
+  code: z.string().regex(/^[0-9]{4}$/),
   roomInstanceId: z.uuid(),
   environment: z.enum(["local", "staging", "production"]),
   expiresAtMs: z.number(),
@@ -88,7 +89,12 @@ export function browserRequestId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 export async function browserBinding(
-  request: { requestId: string; issuedAtMs: number; hostCredential: string },
+  request: {
+    requestId: string
+    issuedAtMs: number
+    hostCredential: string
+    matchSettings?: MatchSettings
+  },
   environment: string,
   origin: string,
 ): Promise<string> {
@@ -99,6 +105,7 @@ export async function browserBinding(
     request.requestId,
     request.issuedAtMs,
     await sha(["party-host-proof-v1", request.hostCredential]),
+    request.matchSettings ?? null,
   ])
 }
 type Turnstile = {
@@ -180,6 +187,7 @@ export async function turnstileChallenge(
   }
 }
 type Attempt = {
+  matchSettings: MatchSettings
   requestId: string
   issuedAtMs: number
   hostCredential: string
@@ -228,7 +236,10 @@ export class PartyAccess {
     this.attempt = null
     this.created = null
   }
-  async create(signal: AbortSignal): Promise<CreatedRoom> {
+  async create(
+    signal: AbortSignal,
+    matchSettings: MatchSettings = DEFAULT_MATCH_SETTINGS,
+  ): Promise<CreatedRoom> {
     const config = await this.config(signal)
     if (!config.creationEnabled || config.siteKey === null)
       throw new PartyAccessError("public_creation_not_configured")
@@ -236,6 +247,7 @@ export class PartyAccess {
     if (this.attempt !== null && Date.now() - this.attempt.issuedAtMs > 300000) this.attempt = null
     if (this.attempt === null) {
       const request = {
+        matchSettings,
         requestId: browserRequestId(),
         issuedAtMs: Date.now(),
         hostCredential: browserCapability(),

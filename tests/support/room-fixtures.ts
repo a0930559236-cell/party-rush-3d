@@ -10,7 +10,7 @@ import { createRoom, reduceRoom } from "../../src/shared/room"
 import type { PlayerId } from "../../src/shared/types"
 import { asPlayerId, asRoomCode } from "../../src/shared/types"
 
-export const CODE = asRoomCode("WXYZ")
+export const CODE = asRoomCode("5678")
 export const SEED = 424_242
 export const T0 = 1_000_000
 

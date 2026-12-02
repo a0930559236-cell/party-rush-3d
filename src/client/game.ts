@@ -18,6 +18,7 @@ import type { Medal } from "../shared/medals"
 import { MEDAL_LABELS, MEDALS, medalFor, medalInReach, targetsFor } from "../shared/medals"
 import type { NpcEntrant, RivalStrength } from "../shared/npc"
 import { createNpcEntrants, RIVAL_FIELDS } from "../shared/npc"
+import { matchStandings, pointsFor } from "../shared/party-match"
 import { partySpawn } from "../shared/party-protocol"
 import { routeProgress } from "../shared/route-progress"
 import { isPlayer, TOURNAMENT_ROUNDS } from "../shared/tournament"
@@ -86,7 +87,7 @@ import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import type { RoundSummary } from "./survival-run"
 import { SurvivalRun } from "./survival-run"
 import { TouchControls } from "./touch-controls"
-import type { RecordsView, ResultRow, RoundView } from "./ui"
+import type { FinishView, RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
 import { ScreenWakeLock } from "./wake-lock"
 
@@ -205,6 +206,9 @@ export class Game {
   /** The champion ceremony after a tournament final, and the summary it leads to. */
   private podium: Podium | null = null
   private podiumSummary: RoundSummary | null = null
+  private partyPodiumView: FinishView | null = null
+  private partyCeremonyKey: string | null = null
+  private podiumNames: readonly string[] = []
 
   private selfId: PlayerId | null = null
   private roomCode: string | null = null
@@ -229,11 +233,11 @@ export class Game {
         onRoundNext: () => this.nextRound(),
         onRoundRetry: () =>
           this.startSurvival(this.director.playerName, this.director.currentColorIndex),
-        onPlayOnline: (name, colorIndex, code) => {
+        onPlayOnline: (name, colorIndex, code, settings) => {
           this.leaveSolo()
           this.switchCourse(SUNRISE_SCRAMBLE.id)
           this.npcs.spawn(0, 0)
-          void this.director.startParty(name, colorIndex, code)
+          void this.director.startParty(name, colorIndex, code, settings)
         },
         onPartyStart: () => this.party.start(),
         onPartyClose: () => this.party.closeRoom(),
@@ -404,6 +408,7 @@ export class Game {
         screen: this.ui.currentScreen,
         mode: this.director.currentMode === "party" ? "party" : this.director.soloKind,
         course: this.course.id,
+        podium: this.podiumNames,
         tournament:
           this.survival === null
             ? null
@@ -468,7 +473,7 @@ export class Game {
   private partyPorts(): PartyPorts {
     return {
       identify: (you, snapshot, seed, sync) => {
-        this.switchCourse(SUNRISE_SCRAMBLE.id)
+        this.switchCourse(sync?.context.course ?? SUNRISE_SCRAMBLE.id)
         this.selfId = you
         this.roomCode = snapshot.code
         this.ui.setRoom(snapshot, this.director.playerName)
@@ -483,7 +488,10 @@ export class Game {
             this.runner.sim.checkpoint = asCheckpointIndex(state.cp)
           } else if (!sync.resumed || this.clock.phase === "idle") {
             this.runner.reset(asCheckpointIndex(0))
-            Object.assign(this.runner.sim.position, partySpawn(sync.context.grid, you))
+            Object.assign(
+              this.runner.sim.position,
+              partySpawn(sync.context.grid, you, this.course.spawn),
+            )
           }
           this.director.restoreParty(
             snapshot.phase,
@@ -497,8 +505,15 @@ export class Game {
         this.ui.setRoom(snapshot, this.director.playerName)
         this.remotes.sync(snapshot, this.selfId)
       },
-      phase: (phase, endsAtMs, serverNowMs, context) =>
-        this.director.onPhase(phase, endsAtMs, serverNowMs, context),
+      phase: (phase, endsAtMs, serverNowMs, context) => {
+        if (phase === "lobby" || phase === "countdown") {
+          this.clearRoundTimer()
+          this.endPodium()
+          this.runner.setActive(true)
+        }
+        if (context !== undefined) this.switchCourse(context.course)
+        this.director.onPhase(phase, endsAtMs, serverNowMs, context)
+      },
       authority: (authority) => this.ui.setPartyAuthority(authority),
       status: (text, connected) => this.ui.setPartyStatus(text, connected),
       states: (players) => this.remotes.push(players, this.selfId, performance.now()),
@@ -516,6 +531,8 @@ export class Game {
       },
       closed: (reason) => {
         if (this.director.currentMode === "party") {
+          this.clearRoundTimer()
+          this.endPodium()
           this.clock.idle()
           this.ui.show("lobby")
           this.ui.setPartyStatus(reason, false)
@@ -798,18 +815,26 @@ export class Game {
       // The champion is crowned (規劃書 4.2).
       return { name: entrant.name, look: index === 0 ? { ...look, hat: "crown" } : look }
     })
+    this.presentPodium(places, run.champion ?? "")
+    this.podiumSummary = summary
+  }
+
+  /** Both multiplayer scores and solo elimination use the original ceremony. */
+  private presentPodium(places: readonly PodiumPlace[], champion: string): void {
+    this.endPodium()
     const finish = this.course.finish
     const x = finish.center.x
     const z = finish.center.z + 3
     const anchor = { x, y: floorAt(this.course, x, z, finish.center.y + 1), z }
     this.podium = new Podium(places, anchor, this.reducedMotion)
-    this.podiumSummary = summary
+    this.podiumNames = places.map((p) => p.name)
     this.kit.scene.add(this.podium.group)
     this.kit.setFillBoost(PODIUM_FILL_BOOST)
     this.npcs.setVisible(false)
+    this.remotes.setVisible(false)
     this.runner.setActive(false)
     this.ui.show(null)
-    this.ui.toast(`冠軍：${run.champion ?? ""}　（按 Esc 或點畫面跳過）`)
+    this.ui.toast(`冠軍：${champion}　（按 Esc 或點畫面跳過）`)
     this.audio.play("finish")
   }
 
@@ -819,7 +844,10 @@ export class Game {
     this.podium?.dispose()
     this.podium = null
     this.podiumSummary = null
+    this.partyPodiumView = null
+    this.podiumNames = []
     this.npcs.setVisible(true)
+    this.remotes.setVisible(true)
   }
 
   /** Camera pose for the ceremony; shows the final results once its arc has played. */
@@ -835,6 +863,12 @@ export class Game {
     if (podium.finished && summary !== null && this.survival !== null) {
       this.podiumSummary = null
       this.ui.showRound(this.roundView(summary, this.survival))
+    }
+    if (podium.finished && this.partyPodiumView !== null) {
+      const view = this.partyPodiumView
+      this.partyPodiumView = null
+      this.ui.showFinish(view)
+      this.ui.showPartyMatch(this.party.context?.match)
     }
     return pose.target
   }
@@ -1168,6 +1202,8 @@ export class Game {
     const run = this.survival
     const playerHome = run?.playerFinished === true
     if (this.clock.phase === "racing" && !playerHome) this.ui.setTimer(this.clock.raceMs)
+    if (this.director.currentMode === "party")
+      this.ui.setPartyFinishCountdown(this.party.context?.match, this.clock.serverNowMs)
 
     const locked = this.clock.locked
     // A player who is home stands still while the rest of the field races on.
@@ -1240,19 +1276,72 @@ export class Game {
       const results = this.director.raceResults
       if (results.length === 0) return
       const own = results.find((r) => r.id === this.selfId)
-      this.ui.showFinish({
-        title: own?.timeMs == null ? "比賽結束" : "抵達終點！",
+      const match = this.party.context?.match
+      const standings = match === undefined ? [] : matchStandings(match)
+      const final = match?.rounds.length === 3
+      const view: FinishView = {
+        title: final ? "三關總結算" : `第 ${(match?.roundIndex ?? 0) + 1} 關結算`,
         timeMs: own?.timeMs ?? 0,
-        note: "比賽結果",
+        note: final
+          ? "同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。DNF 不得分。"
+          : "無人淘汰。所有玩家繼續下一關；DNF 不得分。",
         medal: null,
-        listTitle: "排名",
-        rows: results.map((r) => ({
-          place: r.place,
-          name: r.name,
-          detail: r.timeMs === null ? "DNF" : formatTime(r.timeMs),
-          self: r.id === this.selfId,
-        })),
-      })
+        listTitle: final ? "最終積分排名" : "本關排名與累積積分",
+        rows: final
+          ? standings.map((r) => ({
+              place: r.place,
+              name: `${r.name}${r.bot ? " [AI]" : ""}`,
+              detail: `${r.points} 分`,
+              self: r.id === this.selfId,
+            }))
+          : results.map((r) => ({
+              place: r.place,
+              name: r.name,
+              detail: `${r.timeMs === null ? "DNF" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
+              self: r.id === this.selfId,
+            })),
+      }
+      this.ui.showPartyMatch(match)
+      if (final && match !== undefined) {
+        const key = `${this.party.context?.roomInstanceId}:${this.party.context?.raceId}`
+        if (this.partyCeremonyKey !== key) {
+          this.partyCeremonyKey = key
+          const places: PodiumPlace[] = standings.slice(0, 3).map((row, index) => {
+            const entrant = match.entrants.find((p) => p.id === row.id)
+            const color = entrant?.colorIndex ?? match.entrants.findIndex((p) => p.id === row.id)
+            const look =
+              row.id === this.selfId
+                ? {
+                    ...loadProfile(),
+                    color: RUNNER_COLORS[color % RUNNER_COLORS.length] ?? RUNNER_COLORS[0],
+                  }
+                : npcLook(row.name, color)
+            return {
+              name: `${row.name}${row.bot ? " [AI]" : ""}`,
+              look: index === 0 ? { ...look, hat: "crown" } : look,
+            }
+          })
+          // Give round three its own score sheet before the original ceremony.
+          this.ui.showFinish({
+            ...view,
+            title: "第三關結算",
+            listTitle: "本關排名與累積積分",
+            rows: results.map((r) => ({
+              place: r.place,
+              name: r.name,
+              detail: `${r.timeMs === null ? "DNF" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
+              self: r.id === this.selfId,
+            })),
+          })
+          this.afterBanner(() => {
+            this.presentPodium(places, standings[0]?.name ?? "")
+            this.partyPodiumView = view
+          })
+          return
+        }
+        if (this.partyPodiumView !== null) return
+      }
+      this.ui.showFinish(view)
       return
     }
     const timeMs = Math.round(this.clock.raceMs)

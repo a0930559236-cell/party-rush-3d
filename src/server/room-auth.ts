@@ -1,5 +1,6 @@
 /** Public creation contract and private, room-scoped capability hashes. */
 import { z } from "zod"
+import { type MatchSettings, matchSettingsSchema } from "../shared/party-match"
 
 export const PUBLIC_REQUEST_MS = 300_000
 export const PUBLIC_PENDING_MS = 20_000
@@ -13,6 +14,7 @@ export const publicCreationSchema = z
     issuedAtMs: z.number().int().nonnegative(),
     hostCredential: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
     turnstileToken: z.string().min(1).max(2048),
+    matchSettings: matchSettingsSchema.optional(),
   })
   .strict()
 export type PublicCreation = z.infer<typeof publicCreationSchema>
@@ -26,6 +28,7 @@ export const publicClaimSchema = z
     credentialHash: hash,
     turnstileHash: hash,
     binding: hash,
+    matchSettings: matchSettingsSchema.optional(),
   })
   .strict()
 export type PublicClaim = z.infer<typeof publicClaimSchema>
@@ -67,7 +70,9 @@ export function hostProof(credential: string): Promise<string> {
 
 /** cData is computed BEFORE obtaining Turnstile's token; it never contains that token. */
 export function publicBinding(
-  request: Pick<PublicCreation, "requestId" | "issuedAtMs">,
+  request: Pick<PublicCreation, "requestId" | "issuedAtMs"> & {
+    matchSettings?: MatchSettings | undefined
+  },
   environment: string,
   origin: string,
   credentialHash: string,
@@ -80,6 +85,7 @@ export function publicBinding(
       request.requestId,
       request.issuedAtMs,
       credentialHash,
+      request.matchSettings ?? null,
     ]),
   )
 }

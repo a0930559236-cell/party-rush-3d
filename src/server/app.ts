@@ -101,11 +101,7 @@ export function createApp(options: PublicRoomOptions = {}) {
       return jsonError(426, "upgrade_required", "Expected a WebSocket upgrade request")
     const code = c.req.param("code")
     if (!ROOM_CODE_PATTERN.test(code))
-      return jsonError(
-        400,
-        "invalid_room_code",
-        "Room code must be 4 uppercase letters (no I or O)",
-      )
+      return jsonError(400, "invalid_room_code", "Room code must be four decimal digits")
     if (c.req.header("Origin") === undefined)
       return jsonError(403, "origin_required", "WebSocket Origin is required")
     if (!servingEnabled(c.env))

@@ -7,6 +7,7 @@
 import { NET } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course"
 import type { NpcEntrant } from "../shared/npc"
+import type { MatchSettings } from "../shared/party-match"
 import { type PartyContext, partySpawn } from "../shared/party-protocol"
 import type { RaceResult, RoomPhase } from "../shared/room"
 import type { CourseDefinition } from "../shared/types"
@@ -95,7 +96,12 @@ export class RaceDirector {
     this.beginRace()
   }
 
-  async startParty(name: string, colorIndex: number, code: string | null): Promise<void> {
+  async startParty(
+    name: string,
+    colorIndex: number,
+    code: string | null,
+    settings?: MatchSettings,
+  ): Promise<void> {
     const { audio, remotes, party, ui } = this.ports
     audio.unlock()
     audio.play("click")
@@ -105,7 +111,7 @@ export class RaceDirector {
     this.selfName = name
     this.applyColor(colorIndex)
     remotes.clear()
-    await party.join(code, { type: "join", name, mode: "party", colorIndex })
+    await party.join(code, { type: "join", name, mode: "party", colorIndex }, settings)
   }
 
   backToMenu(): void {
@@ -202,7 +208,7 @@ export class RaceDirector {
       this.ports.party.you !== null &&
       this.ports.party.context !== null
     ) {
-      const spawn = partySpawn(this.ports.party.context.grid, this.ports.party.you)
+      const spawn = partySpawn(this.ports.party.context.grid, this.ports.party.you, course.spawn)
       Object.assign(runner.sim.position, spawn)
     }
     npcs.reset(start)

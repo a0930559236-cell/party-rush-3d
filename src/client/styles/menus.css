@@ -222,3 +222,99 @@
   box-shadow: var(--shadow-toy);
   pointer-events: none;
 }
+
+/* Multiplayer-only overlays reserve separate rows from the race HUD. */
+.party-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 14px;
+}
+.party-settings select {
+  padding: 4px;
+  border-radius: 6px;
+}
+.party-bar {
+  position: fixed;
+  inset: 8px 12px auto;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+.party-bar[hidden] {
+  display: none;
+}
+.party-bar__text {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.party-bar__actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+[data-party="true"] .hud {
+  top: 104px;
+}
+[data-party="true"] .toast {
+  bottom: calc(26% + 12px);
+  max-width: 65%;
+}
+[data-party="true"] .touch__small--pause {
+  top: 180px;
+}
+[data-party="true"] .screen--lobby .panel,
+[data-party="true"] .screen--finish .panel {
+  margin-top: 70px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+}
+[data-party="true"] .panel--finish {
+  padding: 14px 20px;
+}
+[data-party="true"] .panel--finish .actions {
+  position: static;
+  margin: 12px 0 0;
+  padding: 0;
+}
+[data-party="true"][data-party-final="true"] .finish-time {
+  display: none;
+}
+[data-party="true"][data-party-final="true"] .panel__title {
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+[data-party="true"][data-party-final="true"] .finish-note {
+  font-size: 12px;
+  margin: 0 0 6px;
+}
+@media (max-width: 520px) {
+  .party-bar {
+    inset: 6px 8px auto;
+    font-size: 12px;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .party-bar__actions .btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  [data-party="true"] .hud {
+    top: 112px;
+  }
+}

@@ -167,6 +167,7 @@ export function createPublicRooms(options: PublicRoomOptions = {}) {
       origin,
       hostname: config.hostname,
       turnstileHash: await digest(body.turnstileToken),
+      matchSettings: body.matchSettings,
     }
     const directory = c.env.DIRECTORY.getByName("party-rush-room-directory-v1")
     const call = (path: string, data: unknown) =>

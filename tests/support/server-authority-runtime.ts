@@ -38,7 +38,7 @@ function send(client: Client, payload: object, overrides: object = {}) {
   assert(c !== null, "Missing context")
   client.socket.send(
     JSON.stringify({
-      version: 2,
+      version: 3,
       roomInstanceId: c.roomInstanceId,
       environment: c.environment,
       raceId: c.raceId,
@@ -169,7 +169,7 @@ async function main(): Promise<void> {
       client.socket.send(
         JSON.stringify({
           type: "authenticate",
-          version: 2,
+          version: 3,
           roomInstanceId: c.roomInstanceId,
           environment: c.environment,
           raceId: c.raceId,
@@ -259,7 +259,7 @@ async function main(): Promise<void> {
     full.socket.send(
       JSON.stringify({
         type: "authenticate",
-        version: 2,
+        version: 3,
         roomInstanceId: c.roomInstanceId,
         environment: c.environment,
         raceId: c.raceId,

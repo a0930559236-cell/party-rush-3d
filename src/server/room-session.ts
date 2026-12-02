@@ -7,6 +7,14 @@ import { z } from "zod"
 import { NET } from "../shared/constants"
 import { RUNNER_COLORS } from "../shared/course-palette"
 import {
+  newPartyMatch,
+  PARTY_COURSES,
+  PARTY_FINISH_WINDOW_MS,
+  PARTY_ROUND_MS,
+  type PartyMatch,
+  scorePartyRound,
+} from "../shared/party-match"
+import {
   type ClientMessage,
   decodeClientMessage,
   encodeServerMessage,
@@ -24,6 +32,7 @@ import {
 } from "../shared/room"
 import { buildResults, phaseMessage, rosterMessage } from "../shared/room-messages"
 import { asPlayerId, asRoomCode, assertNever, RUNNER_STATES } from "../shared/types"
+import { botStates, createPartyBots, type PartyBots, stepPartyBots } from "./party-bots"
 import { hardExpiry, leaseSchema, type RecordStorage, type RoomLease } from "./room-directory"
 import { type RoomLimits, roomLimits, takeToken } from "./server-policy"
 import { INITIAL_CONTROL, type ServiceControl } from "./service-control"
@@ -70,6 +79,9 @@ export interface RoomStorage extends RecordStorage {
   deleteAll(): Promise<void>
 }
 export type RoomRecord = {
+  readonly finishSequence?: number
+  readonly match?: PartyMatch
+  readonly bots?: PartyBots | undefined
   readonly raceStartsAtMs?: number
   readonly racers?: readonly RoomPlayer[]
   readonly results?: readonly RaceResult[]
@@ -101,6 +113,8 @@ export class RoomSession {
   private room: RoomState | null = null
   private loaded: Promise<void> | null = null
   private armedAtMs: number | null = null
+  private botRelayAtMs = 0
+  private botSavedAtMs = 0
 
   constructor(
     private readonly ports: SessionPorts,
@@ -135,6 +149,15 @@ export class RoomSession {
             : player
         }),
       }
+      if (record.bots !== undefined) {
+        const states = botStates(record.bots)
+        this.room = {
+          ...this.room,
+          players: this.room.players.map((p) =>
+            p.bot ? { ...p, state: states.find((s) => s.id === p.id) ?? null } : p,
+          ),
+        }
+      }
     })()
     return this.loaded
   }
@@ -157,6 +180,7 @@ export class RoomSession {
       room: this.room,
       round: 0,
       connections: 0,
+      ...(lease.matchSettings === undefined ? {} : { match: newPartyMatch(lease.matchSettings) }),
       control: lease.control,
       idleAtMs: Math.min(lease.expiresAtMs, nowMs + this.limits.reservationMs),
     }
@@ -177,6 +201,7 @@ export class RoomSession {
     if (this.record === null || this.room === null || this.record.lease.token !== token)
       return "room_not_found"
     if (await this.expired(nowMs)) return "room_not_found"
+    if (!resume && (this.record.match?.rounds.length ?? 0) > 0) return "race_in_progress"
     if (resume && !this.room.players.some((p) => p.id === playerId)) return "identity_expired"
     if (!resume && this.room.phase !== "lobby") return "race_in_progress"
     if (!resume && nowMs >= this.record.lease.expiresAtMs) return "room_expired"
@@ -254,12 +279,51 @@ export class RoomSession {
     )
       return false
     if (this.record === null || this.room === null) return false
+    if (this.room.phase !== "lobby" || !this.room.players.every((p) => p.ready)) return false
+    const match = this.record.match
+    if (match !== undefined && match.entrants.length === 0) {
+      const count = match.settings.fillBots
+        ? Math.max(
+            0,
+            Math.min(this.limits.maxPlayers, match.settings.targetPlayers) -
+              this.room.players.length,
+          )
+        : 0
+      const bots: RoomPlayer[] = Array.from({ length: count }, (_, i) => ({
+        id: asPlayerId(`ai-${i}-${this.record?.lease.owner?.roomInstanceId}`),
+        name: `AI ${i + 1}`,
+        colorIndex: ((this.room?.players.length ?? 0) + i) % 8,
+        ready: true,
+        bot: true,
+        finishedMs: null,
+        lastSeenMs: nowMs,
+        state: null,
+      }))
+      this.room = { ...this.room, players: [...this.room.players, ...bots] }
+      this.record = {
+        ...this.record,
+        match: {
+          ...match,
+          entrants: this.room.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            bot: p.bot === true,
+            colorIndex: p.colorIndex,
+          })),
+        },
+      }
+    }
     const previous = this.room
     const result = reduceRoom(previous, { kind: "start", id: asPlayerId(id) }, nowMs)
     if (result.state === previous) return false
     this.room = {
       ...result.state,
-      players: result.state.players.map((p) => ({ ...p, state: null, lastSeenMs: nowMs })),
+      players: result.state.players.map((p) => ({
+        ...p,
+        state: null,
+        lastSeenMs: nowMs,
+        finishOrder: undefined,
+      })),
     }
     this.record = {
       ...this.record,
@@ -267,6 +331,16 @@ export class RoomSession {
       raceStartsAtMs: result.state.phaseEndsAtMs ?? nowMs + 3000,
       racers: this.room.players,
       results: [],
+      finishSequence: 0,
+      ...(this.record.match === undefined
+        ? {}
+        : {
+            bots: createPartyBots(
+              PARTY_COURSES[this.record.match.roundIndex] ?? PARTY_COURSES[0],
+              this.room.seed,
+              this.room.players,
+            ),
+          }),
     }
     for (const socket of this.activeSockets()) {
       const a = readAttachment(socket)
@@ -279,7 +353,10 @@ export class RoomSession {
         })
     }
     await this.persist()
-    await this.effects(result.effects)
+    await this.effects([
+      { kind: "broadcast", message: rosterMessage(this.room) },
+      ...result.effects,
+    ])
     await this.schedule(nowMs)
     return true
   }
@@ -379,9 +456,62 @@ export class RoomSession {
       await this.expire("room_expired", nowMs)
       return
     }
+    await this.advanceBots(nowMs, false)
+    if (this.room === null || this.record === null) return
+    if (isState && this.room.phase !== "racing") return
     const previous = this.room
     const reduction = reduceRoom(previous, toAction(decoded, updated.playerId), nowMs)
     this.room = reduction.state
+    if (
+      decoded.type === "finish" &&
+      this.record.match !== undefined &&
+      previous.players.find((p) => p.id === updated.playerId)?.finishedMs === null &&
+      this.room.players.find((p) => p.id === updated.playerId)?.finishedMs != null
+    ) {
+      const order = (this.record.finishSequence ?? 0) + 1
+      this.record = {
+        ...this.record,
+        finishSequence: order,
+        match: {
+          ...this.record.match,
+          finishDeadlineMs: this.record.match.finishDeadlineMs ?? nowMs + PARTY_FINISH_WINDOW_MS,
+        },
+      }
+      this.room = {
+        ...this.room,
+        players: this.room.players.map((p) =>
+          p.id === updated.playerId ? { ...p, finishOrder: order } : p,
+        ),
+      }
+    }
+    if (
+      decoded.type === "restart" &&
+      previous.phase === "finished" &&
+      this.room.phase === "lobby" &&
+      this.record.match !== undefined
+    ) {
+      const match = this.record.match
+      if (match.rounds.length >= 3) {
+        this.room = { ...this.room, players: this.room.players.filter((p) => !p.bot) }
+        this.record = {
+          ...this.record,
+          match: newPartyMatch(match.settings),
+          bots: undefined,
+          results: [],
+        }
+      } else {
+        this.room = {
+          ...this.room,
+          players: this.room.players.map((p) => ({ ...p, ready: p.bot === true, state: null })),
+        }
+        this.record = {
+          ...this.record,
+          match: { ...match, roundIndex: match.roundIndex + 1, finishDeadlineMs: null },
+          bots: undefined,
+          results: [],
+        }
+      }
+    }
     const player = this.room.players.find((p) => p.id === updated.playerId)
     if (player !== undefined) {
       updated = { ...updated, joined: true, lastSeenMs: player.lastSeenMs, state: player.state }
@@ -394,7 +524,9 @@ export class RoomSession {
         this.record = {
           ...this.record,
           racers: this.record.racers.map((r) =>
-            r.id === player.id ? { ...r, finishedMs: player.finishedMs } : r,
+            r.id === player.id
+              ? { ...r, finishedMs: player.finishedMs, finishOrder: player.finishOrder }
+              : r,
           ),
         }
     }
@@ -487,6 +619,8 @@ export class RoomSession {
       return
     }
     if (this.room === null || this.record === null) return
+    await this.advanceBots(nowMs, true)
+    if (this.room === null || this.record === null) return
     const previous = this.room
     // V2 transport owns the 30-second recovery window; its alarm removes expired identities.
     const ticking =
@@ -517,12 +651,96 @@ export class RoomSession {
     await this.schedule(nowMs)
   }
 
+  private async advanceBots(nowMs: number, fromAlarm: boolean): Promise<void> {
+    const record = this.record
+    if (
+      record?.match === undefined ||
+      this.room?.phase !== "racing" ||
+      record.raceStartsAtMs === undefined
+    )
+      return
+    const start = record.raceStartsAtMs
+    const elapsed = Math.max(0, nowMs - start)
+    const bots = record.bots
+    if (bots !== undefined) {
+      stepPartyBots(
+        bots,
+        PARTY_COURSES[record.match.roundIndex] ?? PARTY_COURSES[0],
+        Math.min(elapsed, (record.match.finishDeadlineMs ?? Infinity) - record.raceStartsAtMs),
+      )
+      const states = botStates(bots)
+      let finished = false
+      this.room = {
+        ...this.room,
+        players: this.room.players.map((p) => {
+          if (!p.bot) return p
+          const bot = bots.entries.find((e) => e.racer.id === p.id)
+          const candidate = bot?.racer.finishedAtMs ?? null
+          const time =
+            candidate !== null &&
+            (record.match?.finishDeadlineMs == null ||
+              start + candidate < record.match.finishDeadlineMs)
+              ? candidate
+              : null
+          let order = p.finishOrder
+          if (p.finishedMs === null && time !== null) {
+            finished = true
+            order = (this.record?.finishSequence ?? 0) + 1
+            if (this.record?.match !== undefined)
+              this.record = {
+                ...this.record,
+                finishSequence: order,
+                match: {
+                  ...this.record.match,
+                  finishDeadlineMs:
+                    this.record.match.finishDeadlineMs ?? nowMs + PARTY_FINISH_WINDOW_MS,
+                },
+              }
+          }
+          return {
+            ...p,
+            state: states.find((s) => s.id === p.id) ?? p.state,
+            finishedMs: time,
+            finishOrder: order,
+            lastSeenMs: nowMs,
+          }
+        }),
+      }
+      if (finished) {
+        // The first-finisher deadline is structural authority, never a deferred position checkpoint.
+        await this.persist()
+        await this.effects([{ kind: "broadcast", message: rosterMessage(this.room) }])
+      }
+      if (states.length > 0 && nowMs - this.botRelayAtMs >= 66) {
+        this.botRelayAtMs = nowMs
+        await this.effects([
+          { kind: "broadcast", message: { type: "states", serverNowMs: nowMs, players: states } },
+        ])
+      }
+      if (!fromAlarm && states.length > 0 && nowMs - this.botSavedAtMs >= 1000) await this.persist()
+    }
+    if (
+      (this.record?.match?.finishDeadlineMs == null && elapsed >= PARTY_ROUND_MS) ||
+      nowMs >= (this.record?.match?.finishDeadlineMs ?? Infinity) ||
+      this.room.players.every((p) => p.finishedMs !== null)
+    ) {
+      this.room = { ...this.room, phase: "finished", phaseEndsAtMs: null }
+      await this.effects([
+        {
+          kind: "broadcast",
+          message: { type: "results", results: buildResults(this.room.players) },
+        },
+      ])
+    }
+  }
+
   private async persist(): Promise<void> {
     if (this.record === null || this.room === null) return
     // Persist structure, not a stale replay of a previous high-frequency position.
     const room = { ...this.room, players: this.room.players.map((p) => ({ ...p, state: null })) }
     this.record = { ...this.record, room }
     await this.ports.storage.put("room", this.record)
+    this.botSavedAtMs = this.botRelayAtMs
   }
 
   private activeSockets(): RoomSocket[] {
@@ -542,6 +760,11 @@ export class RoomSession {
     if (this.room.phase === "countdown" && this.room.phaseEndsAtMs !== null)
       deadlines.push(this.room.phaseEndsAtMs)
     if (this.room.phase === "racing") {
+      if (this.record.match?.finishDeadlineMs != null)
+        deadlines.push(this.record.match.finishDeadlineMs)
+      if (this.record.match !== undefined && this.record.match.finishDeadlineMs === null)
+        deadlines.push((this.record.raceStartsAtMs ?? nowMs) + PARTY_ROUND_MS)
+      if ((this.record.bots?.entries.length ?? 0) > 0) deadlines.push(nowMs + 1000)
       for (const p of this.room.players) {
         if (p.finishedMs === null) deadlines.push(p.lastSeenMs + NET.timeoutSec * 1000 + 1)
       }
@@ -714,14 +937,37 @@ export class RoomSession {
             this.record?.racers !== undefined &&
             this.room !== null
           ) {
-            const results = buildResults(
-              this.record.racers.map((r) => ({
-                ...r,
-                finishedMs:
-                  this.room?.players.find((p) => p.id === r.id)?.finishedMs ?? r.finishedMs,
-              })),
-            )
-            this.record = { ...this.record, results }
+            const results = [
+              ...buildResults(
+                this.record.racers.map((r) => ({
+                  ...r,
+                  finishedMs:
+                    this.room?.players.find((p) => p.id === r.id)?.finishedMs ?? r.finishedMs,
+                })),
+              ),
+            ]
+            if (this.record.match !== undefined) {
+              for (let i = 0; i < results.length; i++) {
+                const row = results[i]
+                if (row?.timeMs === null) results[i] = { ...row, place: 0 }
+              }
+              for (const entrant of this.record.match.entrants) {
+                if (!results.some((r) => r.id === entrant.id))
+                  results.push({
+                    id: asPlayerId(entrant.id),
+                    name: entrant.name,
+                    timeMs: null,
+                    place: 0,
+                  })
+              }
+            }
+            this.record = {
+              ...this.record,
+              results,
+              ...(this.record.match === undefined
+                ? {}
+                : { match: scorePartyRound(this.record.match, results) }),
+            }
             await this.persist()
             for (const peer of this.activeSockets())
               if (readAttachment(peer)?.joined)

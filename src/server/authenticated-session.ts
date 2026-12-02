@@ -2,6 +2,7 @@
 
 import { z } from "zod"
 import { NET, RUNNER } from "../shared/constants"
+import { PARTY_COURSES } from "../shared/party-match"
 import {
   type Authenticate,
   authenticateSchema,
@@ -11,6 +12,7 @@ import {
   RECONNECT_MS,
 } from "../shared/party-protocol"
 import { SUNRISE_SCRAMBLE } from "../shared/sunrise-scramble"
+import { partyCourse } from "./party-bots"
 import { createHostCredential, digest, equalDigest, verifyHostCredential } from "./room-auth"
 import { hardExpiry, type RoomLease } from "./room-directory"
 import { RoomSession, type RoomSocket, readAttachment, type SessionPorts } from "./room-session"
@@ -287,9 +289,14 @@ export class AuthenticatedRoomSession {
         }
         if (type === "start") {
           const allOnline =
-            record.room.players.length >= 2 &&
-            record.room.players.every((p) =>
-              this.authority?.identities.some((i) => i.id === p.id && i.disconnectedUntil === null),
+            (record.room.players.filter((p) => !p.bot).length >= 2 ||
+              record.match?.settings.fillBots === true) &&
+            record.room.players.every(
+              (p) =>
+                p.bot ||
+                this.authority?.identities.some(
+                  (i) => i.id === p.id && i.disconnectedUntil === null,
+                ),
             )
           const started = allOnline && (await this.core.start(identity.id, now))
           if (this.core.view() === null) {
@@ -315,9 +322,20 @@ export class AuthenticatedRoomSession {
       }
       let payload = command.payload
       if (payload.type === "finish") {
+        if (record.match?.finishDeadlineMs != null && now >= record.match.finishDeadlineMs) {
+          await this.core.alarm(now)
+          // Still consume the existing control budget; a late finish cannot score.
+          await this.core.message(this.proxy(socket), JSON.stringify(payload), now)
+          await this.schedule(now)
+          return
+        }
         const player = record.room.players.find((p) => p.id === identity.id),
           state = player?.state
-        const finish = SUNRISE_SCRAMBLE.finish,
+        const course =
+          record.match === undefined
+            ? SUNRISE_SCRAMBLE
+            : partyCourse(PARTY_COURSES[record.match.roundIndex] ?? PARTY_COURSES[0])
+        const finish = course.finish,
           start = record.raceStartsAtMs
         if (player?.finishedMs !== null && player?.finishedMs !== undefined) {
           // The reducer deduplicates this, but it must still consume the normal control budget.
@@ -334,7 +352,7 @@ export class AuthenticatedRoomSession {
           state === null ||
           state === undefined ||
           now - (player?.lastSeenMs ?? 0) > 2000 ||
-          state.cp !== SUNRISE_SCRAMBLE.checkpoints.at(-1)?.index ||
+          state.cp !== course.checkpoints.at(-1)?.index ||
           Math.abs(state.p[0] - finish.center.x) > finish.halfExtents.x + RUNNER.radius ||
           Math.abs(state.p[1] - finish.center.y) > finish.halfExtents.y + RUNNER.radius ||
           Math.abs(state.p[2] - finish.center.z) > finish.halfExtents.z + RUNNER.radius
@@ -417,7 +435,11 @@ export class AuthenticatedRoomSession {
           raceId: record.round,
           hostVersion: a.hostVersion,
           hostId: a.hostId,
-          course: "sunrise-scramble",
+          course:
+            record.match === undefined
+              ? "sunrise-scramble"
+              : (PARTY_COURSES[record.match.roundIndex] ?? PARTY_COURSES[0]),
+          ...(record.match === undefined ? {} : { match: record.match }),
           serverNowMs: this.nowMs,
           raceStartsAtMs: record.raceStartsAtMs ?? null,
           grid: (record.room.phase === "lobby"
@@ -448,7 +470,10 @@ export class AuthenticatedRoomSession {
     this.authority = null
   }
   private send(socket: RoomSocket, message: object): void {
-    socket.send(JSON.stringify({ ...message, ...this.context() }))
+    const context = this.context()
+    // Do not repeat score history on every high-frequency position frame.
+    if (context !== null && "type" in message && message.type === "states") delete context.match
+    socket.send(JSON.stringify({ ...message, ...context }))
   }
   private proxy(socket: RoomSocket): RoomSocket {
     return {
@@ -798,7 +823,7 @@ export class AuthenticatedRoomSession {
     }
     if (a === null) return
     for (const player of record.room.players) {
-      if (!a.identities.some((p) => p.id === player.id))
+      if (!player.bot && !a.identities.some((p) => p.id === player.id))
         await this.core.leave(this.detached(player.id, now), now)
     }
     if (this.core.view() === null) {

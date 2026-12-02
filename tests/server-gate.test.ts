@@ -75,7 +75,7 @@ describe("independent API characterization", () => {
     const f = fixture({ enabled: false })
     const response = await f.call("/api/health")
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ok: true, version: 2 })
+    expect(await response.json()).toEqual({ ok: true, version: 3 })
     expect(f.calls).toHaveLength(0)
   })
   test("authenticated POST /admin/rooms reserves and initializes before returning a four-letter code", async () => {
@@ -97,11 +97,11 @@ describe("independent API characterization", () => {
     expect(await response.json()).toMatchObject({ error: { code: "not_found" } })
   })
   test("WebSocket without upgrade answers 426", async () => {
-    expect((await fixture().call("/ws/BCDF", { headers: origin })).status).toBe(426)
+    expect((await fixture().call("/ws/4827", { headers: origin })).status).toBe(426)
   })
   test("WebSocket query parameters cannot carry credentials or reach a room", async () => {
     const f = fixture()
-    expect((await f.call("/ws/BCDF?unsupported=1", { headers: upgrade })).status).toBe(400)
+    expect((await f.call("/ws/4827?unsupported=1", { headers: upgrade })).status).toBe(400)
     expect(f.calls).toHaveLength(0)
   })
   test("invalid room code answers 400 before accessing a namespace", async () => {
@@ -111,20 +111,20 @@ describe("independent API characterization", () => {
   })
   test("existing-room upgrades are forwarded using the directory's trusted lease", async () => {
     const f = fixture()
-    const response = await f.call("/ws/BCDF", {
+    const response = await f.call("/ws/4827", {
       headers: { ...upgrade, "X-Party-Room-Lease": "forged" },
     })
     expect(response.status).toBe(418)
     expect(await response.text()).toBe("forwarded")
     expect(f.calls).toEqual([
-      { path: "/lookup/BCDF", token: null },
-      { path: "/ws/BCDF", token: TEST_LEASE.token },
+      { path: "/lookup/4827", token: null },
+      { path: "/ws/4827", token: TEST_LEASE.token },
     ])
   })
   test("a nonexistent room returns 404 without touching ROOMS", async () => {
     const f = fixture({ missing: true })
-    expect((await f.call("/ws/BCDF", { headers: upgrade })).status).toBe(404)
-    expect(f.calls.map((c) => c.path)).toEqual(["/lookup/BCDF"])
+    expect((await f.call("/ws/4827", { headers: upgrade })).status).toBe(404)
+    expect(f.calls.map((c) => c.path)).toEqual(["/lookup/4827"])
   })
   test("daily admission limits remain visible as 429", async () => {
     const response = await fixture({ limited: true }).create()
@@ -150,12 +150,12 @@ describe("explicit enable switch replaces the unused account-wide KV cron gate",
   })
   test("disabled valid upgrades answer 503", async () => {
     const f = fixture({ enabled: false })
-    expect((await f.call("/ws/BCDF", { headers: upgrade })).status).toBe(503)
+    expect((await f.call("/ws/4827", { headers: upgrade })).status).toBe(503)
     expect(f.calls).toHaveLength(0)
   })
   test("upgrade and room format validation still precede the disabled gate", async () => {
     const f = fixture({ enabled: false })
-    expect((await f.call("/ws/BCDF", { headers: origin })).status).toBe(426)
+    expect((await f.call("/ws/4827", { headers: origin })).status).toBe(426)
     expect((await f.call("/ws/bad!!", { headers: upgrade })).status).toBe(400)
   })
   test("disabled status is readable and health is never paused", async () => {
@@ -222,7 +222,7 @@ describe("CORS and independent WebSocket origin validation", () => {
     })
   }
   test("server errors carry allowed CORS headers without internal details", async () => {
-    const response = await fixture({ broken: true }).call("/ws/BCDF", { headers: upgrade })
+    const response = await fixture({ broken: true }).call("/ws/4827", { headers: upgrade })
     expect(response.status).toBe(500)
     expect(response.headers.get("access-control-allow-origin")).toBe(PAGES_ORIGIN)
     expect(await response.text()).not.toContain("internal detail")
@@ -259,10 +259,10 @@ describe("CORS and independent WebSocket origin validation", () => {
   })
   test("missing and forbidden WebSocket origins are rejected separately from CORS", async () => {
     const f = fixture()
-    expect((await f.call("/ws/BCDF", { headers: { Upgrade: "websocket" } })).status).toBe(403)
+    expect((await f.call("/ws/4827", { headers: { Upgrade: "websocket" } })).status).toBe(403)
     expect(
       (
-        await f.call("/ws/BCDF", {
+        await f.call("/ws/4827", {
           headers: { Upgrade: "websocket", Origin: "https://evil.example" },
         })
       ).status,

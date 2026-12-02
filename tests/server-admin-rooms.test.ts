@@ -80,7 +80,7 @@ describe("staging management-only room creation", () => {
       "/cancel",
       "/control",
       "/directory/reserve",
-      "/ws/BCDF",
+      "/ws/4827",
     ]) {
       const response = await f.request(path, {
         method: "POST",
@@ -126,7 +126,7 @@ describe("staging management-only room creation", () => {
     expect(body.includes(f.secret)).toBe(false)
     const parsed = JSON.parse(body) as { code: string }
     expect(Object.keys(parsed)).toEqual(["code", "roomInstanceId", "environment", "expiresAtMs"])
-    expect(parsed.code).toMatch(/^[A-HJ-NP-Z]{4}$/)
+    expect(parsed.code).toMatch(/^[0-9]{4}$/)
     expect(f.calls).toEqual(["/reserve", "/initialize", "/confirm"])
     const lease = f.rooms.get(parsed.code)?.lease
     if (lease === undefined) throw new Error("room missing")

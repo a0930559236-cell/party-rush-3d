@@ -11,7 +11,7 @@ import { PAGES_ORIGIN } from "../src/server/server-policy"
 import { publicRoomFixture } from "./support/public-room-fixtures"
 
 const config = {
-  version: 2,
+  version: 3,
   enabled: true,
   creationEnabled: true,
   siteKey: "public-site-key",
@@ -20,7 +20,7 @@ const config = {
   course: "sunrise-scramble",
 }
 const created = {
-  code: "BCDF",
+  code: "4827",
   roomInstanceId: crypto.randomUUID(),
   environment: "staging",
   expiresAtMs: Date.now() + 60000,
