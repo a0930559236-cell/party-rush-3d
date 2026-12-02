@@ -75,7 +75,9 @@ export async function verifyTurnstile(
     try {
       const response = await fetcher(SITEVERIFY_URL, {
         method: "POST",
-        redirect: "error",
+        // The pinned Workers runtime supports manual/follow only. Never forward
+        // the verification Secret to a redirect target; non-2xx fails closed below.
+        redirect: "manual",
         signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

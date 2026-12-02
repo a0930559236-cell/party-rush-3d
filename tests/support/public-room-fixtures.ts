@@ -21,7 +21,7 @@ export function publicRoomFixture(limits: LimitEnv = {}) {
     verificationCalls += 1
     expect(url).toBe(SITEVERIFY_URL)
     expect(init.method).toBe("POST")
-    expect(init.redirect).toBe("error")
+    expect(init.redirect).toBe("manual")
     expect(init.signal).toBeInstanceOf(AbortSignal)
     const body = JSON.parse(String(init.body)) as {
       secret: string
