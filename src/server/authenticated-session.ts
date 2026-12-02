@@ -255,7 +255,7 @@ export class AuthenticatedRoomSession {
         return this.reject(socket, "stale_or_invalid_command", now)
       socket.serializeAttachment({ ...a, seq: command.seq })
       const type = command.payload.type
-      if (["start", "restart", "close_room"].includes(type)) {
+      if (["start", "restart", "close_room", "set_ai"].includes(type)) {
         // Preserve the core's control bucket and lifetime budget for privileged commands too.
         const attached = readAttachment(this.proxy(socket))
         if (attached === null) return this.reject(socket, "session_missing", now)
@@ -287,12 +287,19 @@ export class AuthenticatedRoomSession {
           this.authority = null
           return
         }
+        if (command.payload.type === "set_ai") {
+          if (!(await this.core.setAI(command.payload.count, now)))
+            this.deny(socket, "ai_settings_not_allowed")
+          await this.schedule(now)
+          return
+        }
+        if (type === "start" && this.core.onlineHumans() < 2)
+          return this.deny(socket, "minimum_humans")
         if (type === "start") {
           const failure = this.core.startFailure(now)
           if (failure !== null) return this.deny(socket, failure)
           const allOnline =
-            (record.room.players.filter((p) => !p.bot).length >= 2 ||
-              record.match?.settings.fillBots === true) &&
+            record.room.players.filter((p) => !p.bot).length >= 2 &&
             record.room.players.every(
               (p) =>
                 p.bot ||
@@ -635,7 +642,7 @@ export class AuthenticatedRoomSession {
       hostId: request.hostCredential === undefined ? a.hostId : updated.id,
       identities: [...a.identities.filter((p) => p.id !== updated.id), updated],
     }
-    await this.core.retainPlayer(updated.id, now)
+    await this.core.retainPlayer(updated.id, now, true)
     await this.save()
     this.send(socket, {
       type: "session",

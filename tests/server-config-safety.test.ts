@@ -57,7 +57,7 @@ describe("standalone environments and deployment safeguards", () => {
       roomGraceMs: 120000,
     })
     expect(roomLimits(config.env.production.vars)).toMatchObject({
-      activeRooms: 3,
+      activeRooms: 5,
       maxPlayers: 8,
       roomLifetimeMs: 3600000,
       messagesPerConnection: 60000,

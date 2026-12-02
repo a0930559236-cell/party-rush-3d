@@ -97,6 +97,7 @@ async function main() {
     compatibilityFlags: config.compatibility_flags,
     bindings: {
       ...config.env.production.vars,
+      ACTIVE_ROOMS: "3", // Keep this existing three-room regression; five-room-runtime tests the larger candidate.
       PRODUCTION_ORIGIN: PAGES_ORIGIN,
       MULTIPLAYER_ENABLED: "true",
       PUBLIC_ROOM_CREATION_ENABLED: "true",

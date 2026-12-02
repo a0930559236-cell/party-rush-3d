@@ -56,6 +56,7 @@ const attachmentSchema = z.object({
   round: z.number(),
   received: z.number(),
   stateBucket: bucketSchema,
+  stateOverflowBucket: bucketSchema.optional(),
   controlBucket: bucketSchema,
   state: z
     .object({
@@ -100,6 +101,7 @@ export type RoomRecord = {
   readonly control?: ServiceControl
   readonly graceRace?: boolean
   readonly closingReason?: string
+  readonly cleanupAttempts?: number
   readonly runtimeUntilMs?: number
   readonly runtimeCharge?: number
   readonly budgetStopAtMs?: number
@@ -276,23 +278,98 @@ export class RoomSession {
     await this.expire(reason, nowMs)
   }
 
-  async retainPlayer(id: string, nowMs: number): Promise<void> {
+  async retainPlayer(id: string, nowMs: number, activity = false): Promise<void> {
     if (this.room === null) return
     this.room = {
       ...this.room,
       players: this.room.players.map((p) => (p.id === id ? { ...p, lastSeenMs: nowMs } : p)),
     }
+    if (activity) this.noteLobbyActivity(nowMs)
     await this.persist()
   }
 
-  async cancelCountdown(nowMs: number): Promise<void> {
-    if (this.room?.phase !== "countdown") return
+  onlineHumans(): number {
+    const ids = new Set<string>(this.room?.players.filter((p) => !p.bot).map((p) => p.id))
+    return new Set(
+      this.activeSockets()
+        .filter((s) => {
+          const a = readAttachment(s)
+          return (s.readyState ?? 1) === 1 && a?.joined && ids.has(a.playerId)
+        })
+        .map((s) => readAttachment(s)?.playerId),
+    ).size
+  }
+
+  private noteLobbyActivity(nowMs: number): void {
+    if (this.record === null || this.room?.phase !== "lobby") return
+    const wait =
+      (this.record.match?.rounds.length ?? 0) === 0 ? this.limits.lobbyIdleMs : this.limits.idleMs
+    this.record = {
+      ...this.record,
+      idleAtMs: Math.min(this.record.lease.expiresAtMs, nowMs + wait),
+    }
+  }
+
+  async setAI(count: number, nowMs: number): Promise<boolean> {
+    if (
+      this.record?.match === undefined ||
+      this.room?.phase !== "lobby" ||
+      this.record.match.rounds.length > 0
+    )
+      return false
+    const humans = this.room.players.filter((p) => !p.bot).length
+    if (
+      !Number.isInteger(count) ||
+      count < 0 ||
+      count > Math.min(6, this.limits.maxPlayers - humans)
+    )
+      return false
+    if (this.record.match.settings.aiCount === count) return true
+    this.record = {
+      ...this.record,
+      match: {
+        ...this.record.match,
+        settings: {
+          fillBots: count > 0,
+          targetPlayers: Math.max(2, humans + count),
+          aiCount: count,
+        },
+      },
+    }
+    this.noteLobbyActivity(nowMs)
+    await this.persist()
+    await this.effects([{ kind: "broadcast", message: rosterMessage(this.room) }])
+    await this.schedule(nowMs)
+    return true
+  }
+
+  private configuredAI(humans: number): number {
+    const settings = this.record?.match?.settings
+    if (settings === undefined) return 0
+    const requested = settings.aiCount ?? (settings.fillBots ? settings.targetPlayers - humans : 0)
+    // Use the same bounded count for budget authorization and actual AI creation.
+    return Math.max(0, Math.min(6, this.limits.maxPlayers - humans, requested))
+  }
+
+  async cancelCountdown(nowMs: number, alreadyCancelled = false): Promise<void> {
+    if (this.room?.phase !== "countdown" && !(alreadyCancelled && this.room?.phase === "lobby"))
+      return
+    const unlock = this.record?.match !== undefined && this.record.match.rounds.length === 0
     this.room = {
       ...this.room,
       phase: "lobby",
       phaseEndsAtMs: null,
-      players: this.room.players.map((p) => ({ ...p, ready: false })),
+      players: this.room.players
+        .filter((p) => !unlock || !p.bot)
+        .map((p) => ({ ...p, ready: false })),
     }
+    if (unlock && this.record?.match !== undefined)
+      this.record = {
+        ...this.record,
+        match: { ...this.record.match, entrants: [] },
+        bots: undefined,
+      }
+    this.noteLobbyActivity(nowMs)
     await this.persist()
     await this.effects([
       { kind: "broadcast", message: phaseMessage(this.room, nowMs) },
@@ -302,11 +379,9 @@ export class RoomSession {
 
   async start(id: string, nowMs: number): Promise<boolean> {
     this.nowMs = nowMs
+    if (this.onlineHumans() < 2) return false
     const humans = this.room?.players.filter((p) => !p.bot).length ?? 0
-    const plannedBots =
-      this.room?.players.some((p) => p.bot) ||
-      (this.record?.match?.settings.fillBots === true &&
-        this.record.match.settings.targetPlayers > humans)
+    const plannedBots = this.room?.players.some((p) => p.bot) || this.configuredAI(humans) > 0
     if (
       this.startFailure(nowMs) !== null ||
       !(await this.ensureRuntime(nowMs, false, {
@@ -326,13 +401,7 @@ export class RoomSession {
     if (this.room.phase !== "lobby" || !this.room.players.every((p) => p.ready)) return false
     const match = this.record.match
     if (match !== undefined && match.entrants.length === 0) {
-      const count = match.settings.fillBots
-        ? Math.max(
-            0,
-            Math.min(this.limits.maxPlayers, match.settings.targetPlayers) -
-              this.room.players.length,
-          )
-        : 0
+      const count = this.configuredAI(humans)
       const bots: RoomPlayer[] = Array.from({ length: count }, (_, i) => ({
         id: asPlayerId(`ai-${i}-${this.record?.lease.owner?.roomInstanceId}`),
         name: `AI ${i + 1}`,
@@ -528,7 +597,21 @@ export class RoomSession {
       isState ? this.limits.stateHz : this.limits.controlHz,
       isState ? this.limits.stateBurst : this.limits.controlBurst,
     )
-    if (bucket === null) return this.reject(socket, attached, "rate_limited", nowMs)
+    if (bucket === null) {
+      if (!isState) return this.reject(socket, attached, "rate_limited", nowMs)
+      // Drop a bounded number of stale positions caused by network batching.
+      // Every dropped frame still consumes the lifetime and overflow budgets.
+      const overflow = takeToken(
+        attached.stateOverflowBucket ?? { tokens: this.limits.stateOverflowBurst, atMs: nowMs },
+        nowMs,
+        this.limits.stateOverflowHz,
+        this.limits.stateOverflowBurst,
+      )
+      const counted = { ...attached, received: attached.received + 1 }
+      if (overflow === null) return this.reject(socket, counted, "rate_limited", nowMs)
+      socket.serializeAttachment({ ...counted, stateOverflowBucket: overflow })
+      return
+    }
     let updated: Attachment = {
       ...attached,
       received: attached.received + 1,
@@ -591,6 +674,24 @@ export class RoomSession {
     const previous = this.room
     const reduction = reduceRoom(previous, toAction(decoded, updated.playerId), nowMs)
     this.room = reduction.state
+    if (decoded.type === "join" && this.record.match?.settings.aiCount !== undefined) {
+      const humans = this.room.players.filter((p) => !p.bot).length
+      const count = Math.min(
+        this.record.match.settings.aiCount,
+        Math.max(0, this.limits.maxPlayers - humans),
+      )
+      this.record = {
+        ...this.record,
+        match: {
+          ...this.record.match,
+          settings: {
+            fillBots: count > 0,
+            targetPlayers: Math.max(2, humans + count),
+            aiCount: count,
+          },
+        },
+      }
+    }
     if (
       decoded.type === "finish" &&
       this.record.match !== undefined &&
@@ -681,6 +782,7 @@ export class RoomSession {
         ...this.record,
         idleAtMs: Math.min(this.record.lease.expiresAtMs, nowMs + this.limits.idleMs),
       }
+      this.noteLobbyActivity(nowMs)
       await this.persist()
     }
     const newlyFinished =
@@ -712,17 +814,9 @@ export class RoomSession {
     this.room = reduction.state
     let effects = [...reduction.effects]
     // Server admission enforces the existing two-player start requirement after a departure too.
-    if (this.room.phase === "countdown" && this.room.players.length < 2) {
-      this.room = {
-        ...this.room,
-        phase: "lobby",
-        phaseEndsAtMs: null,
-        players: this.room.players.map((p) => ({ ...p, ready: false })),
-      }
-      effects = [
-        { kind: "broadcast", message: phaseMessage(this.room, nowMs) },
-        { kind: "broadcast", message: rosterMessage(this.room) },
-      ]
+    if (previous.phase === "countdown" && this.onlineHumans() < 2) {
+      await this.cancelCountdown(nowMs, true)
+      effects = []
     }
     if (this.room.players.length === 0 && this.activeSockets().length === 0) {
       await this.expire("room_closed", nowMs)
@@ -747,6 +841,11 @@ export class RoomSession {
     }
     if (this.room === null || this.record === null) return
     if (this.room.phase === "countdown" && !(await this.canStart(nowMs))) {
+      await this.schedule(nowMs)
+      return
+    }
+    if (this.room.phase === "countdown" && this.onlineHumans() < 2) {
+      await this.cancelCountdown(nowMs)
       await this.schedule(nowMs)
       return
     }
@@ -966,13 +1065,18 @@ export class RoomSession {
   private async expire(reason: string, nowMs: number): Promise<void> {
     if (this.record === null) return
     const lease = this.record.lease
-    if (this.record.closingReason === undefined) {
-      this.record = { ...this.record, closingReason: reason }
-      await this.persist()
+    const attempts = Math.min(7, (this.record.cleanupAttempts ?? 0) + 1)
+    this.record = {
+      ...this.record,
+      closingReason: this.record.closingReason ?? reason,
+      cleanupAttempts: attempts,
     }
+    await this.persist()
     // Durable retry remains armed even if this cleanup started from a message or management call.
-    await this.ports.storage.setAlarm(nowMs + 5000)
-    this.armedAtMs = nowMs + 5000
+    // A prolonged Directory outage must not turn five closing rooms into a perpetual 5s write loop.
+    const retryAtMs = nowMs + Math.min(300000, 5000 * 2 ** (attempts - 1))
+    await this.ports.storage.setAlarm(retryAtMs)
+    this.armedAtMs = retryAtMs
     let closeFailed = false
     for (const socket of this.ports.sockets()) {
       const a = readAttachment(socket)
@@ -1041,17 +1145,7 @@ export class RoomSession {
       return true
     }
     if (!control.allowStart && this.room.phase === "countdown") {
-      this.room = {
-        ...this.room,
-        phase: "lobby",
-        phaseEndsAtMs: null,
-        players: this.room.players.map((p) => ({ ...p, ready: false })),
-      }
-      await this.persist()
-      await this.effects([
-        { kind: "broadcast", message: phaseMessage(this.room, nowMs) },
-        { kind: "broadcast", message: rosterMessage(this.room) },
-      ])
+      await this.cancelCountdown(nowMs)
       changed = true
     }
     if (changed) await this.schedule(nowMs)

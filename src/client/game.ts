@@ -241,6 +241,7 @@ export class Game {
         },
         onPartyStart: () => this.party.start(),
         onPartyClose: () => this.party.closeRoom(),
+        onPartyAI: (count) => this.party.setAI(count),
         onCancelOnline: () => {
           this.party.cancel()
           this.ui.setPartyStatus("已停止連線。", false)

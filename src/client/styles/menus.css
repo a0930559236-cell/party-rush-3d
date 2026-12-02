@@ -238,6 +238,19 @@
   padding: 4px;
   border-radius: 6px;
 }
+.screen--lobby .party-settings .panel__hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+[data-party="true"] .screen--lobby {
+  padding-top: calc(var(--party-bar-bottom, 112px) + 12px);
+  padding-bottom: 16px;
+}
+[data-party="true"] .screen--lobby > .panel {
+  max-height: calc(100dvh - var(--party-bar-bottom, 112px) - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .party-bar {
   position: fixed;
   inset: 8px 12px auto;

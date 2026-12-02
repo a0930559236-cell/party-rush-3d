@@ -177,16 +177,21 @@ test("server-owned AI really move, finish and score; survive Hibernation without
   expect(matchStandings(present(result.match))[0]?.points).toBe(3)
 }, 30000)
 
-test("one host plus AI starts safely; unready host, new mid-series seats and old protocol are rejected", async () => {
+test("one host plus AI cannot start; two humans retain mid-series identity and old protocol rejection", async () => {
   const f = await authenticatedFixture(8, 120000, 900000, { fillBots: true, targetPlayers: 2 })
   const host = await f.join(true)
   await f.command(host, { type: "start" })
-  expect(host.last("error").code).toBe("start_not_allowed")
+  expect(host.last("error").code).toBe("minimum_humans")
   expect((await f.storage.get<RoomRecord>("room"))?.room.players).toHaveLength(1)
   await f.command(host, { type: "ready", ready: true })
   await f.command(host, { type: "start" })
+  expect(host.last("error").code).toBe("minimum_humans")
+  const guest = await f.join()
+  await f.command(guest, { type: "ready", ready: true })
+  await f.command(host, { type: "start" })
   await f.session.alarm(TEST_NOW + 3000)
   await f.finish(host, TEST_NOW + 4000)
+  await f.finish(guest, TEST_NOW + 4001)
   for (let t = 5000; t <= 183000; t += 1000) {
     await f.session.alarm(TEST_NOW + t)
     if ((await f.storage.get<RoomRecord>("room"))?.room.phase === "finished") break
@@ -202,25 +207,29 @@ test("one host plus AI starts safely; unready host, new mid-series seats and old
 }, 30000)
 
 for (const target of [2, 4, 8])
-  test(`one authenticated human plus server AI respects total capacity ${target}`, async () => {
+  test(`two authenticated humans plus server AI respect total capacity ${target}`, async () => {
     const f = await authenticatedFixture(8, 120000, 900000, {
       fillBots: true,
       targetPlayers: target,
     })
     const host = await f.join(true)
+    const guest = await f.join()
     await f.command(host, { type: "ready", ready: true })
+    await f.command(guest, { type: "ready", ready: true })
     await f.command(host, { type: "start" })
     const record = await f.storage.get<RoomRecord>("room")
     expect(record?.room.players).toHaveLength(target)
-    expect(record?.room.players.filter((p) => p.bot)).toHaveLength(target - 1)
+    expect(record?.room.players.filter((p) => p.bot)).toHaveLength(target - 2)
     expect(new Set(record?.room.players.map((p) => p.id)).size).toBe(target)
-    expect(host.last("authority").members).toHaveLength(1)
+    expect(host.last("authority").members).toHaveLength(2)
   })
 
-test("seven server bots keep position traffic bounded to periodic SQLite checkpoints", async () => {
+test("six server bots keep position traffic bounded to periodic SQLite checkpoints", async () => {
   const f = await authenticatedFixture(8, 120000, 900000, { fillBots: true, targetPlayers: 8 })
   const host = await f.join(true)
+  const guest = await f.join()
   await f.command(host, { type: "ready", ready: true })
+  await f.command(guest, { type: "ready", ready: true })
   await f.command(host, { type: "start" })
   await f.session.alarm(TEST_NOW + 3000)
   const reads = f.storage.reads,

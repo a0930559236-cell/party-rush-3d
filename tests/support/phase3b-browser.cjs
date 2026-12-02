@@ -288,10 +288,8 @@ async function main() {
     const botTarget = Number(
       process.argv.find((arg) => arg.startsWith("--bots="))?.split("=")[1] ?? 0,
     )
-    if (botTarget > 0) {
-      await host.locator("#party-fill-bots").check()
-      await host.locator("#party-target").selectOption(String(botTarget))
-    }
+    assert.equal(await host.locator("#party-fill-bots").count(), 0)
+    assert.equal(await host.locator("#party-target").count(), 0)
     await host.locator("#play-online").click()
     await host.waitForFunction(
       () =>
@@ -301,6 +299,18 @@ async function main() {
       { timeout: 20000 },
     )
     const code = await host.locator("#room-code").textContent()
+    assert.equal(await host.locator("#party-ai-count").inputValue(), "0")
+    await host.locator("#party-ai-count").selectOption("6")
+    await host.waitForFunction(() =>
+      document.getElementById("party-scoreboard").textContent.includes("AI 6 個"),
+    )
+    assert.equal(await host.locator("#party-start").isDisabled(), true)
+    assert(
+      (await host.locator("#party-start-requirement").textContent()).includes("至少需要 2 名真人"),
+    )
+    await host.locator("#ready-btn").click()
+    assert.equal(await host.locator("#party-start").isDisabled(), true)
+    await host.locator("#ready-btn").click()
     for (let i = 1; i < count; i++) {
       const client = await pageFor(i, count === 2 && i === 1)
       clients.push(client)
@@ -317,6 +327,52 @@ async function main() {
       )
     const guest = clients[1]
     assert.equal(await guest.page.locator("#party-start").isVisible(), false)
+    assert.equal(await guest.page.locator("#party-ai-count").isDisabled(), true)
+    const aiCount = Math.max(0, botTarget - count)
+    await host.waitForFunction(
+      (n) => document.getElementById("party-ai-count").value === String(n),
+      Math.min(6, 8 - count),
+    )
+    await host.locator("#party-ai-count").selectOption(String(aiCount))
+    await guest.page.waitForFunction(
+      (n) => document.getElementById("party-ai-count").value === String(n),
+      aiCount,
+    )
+    if (process.argv.includes("--lobby-only")) {
+      for (const c of clients) {
+        await c.page.locator("#ready-btn").scrollIntoViewIfNeeded()
+        const bounds = await c.page.locator("#ready-btn").boundingBox()
+        const size = c.page.viewportSize()
+        assert(
+          bounds && size && bounds.y >= 0 && bounds.y + bounds.height <= size.height,
+          "Lobby actions clipped",
+        )
+      }
+      await clients[0].context.close()
+      await clients[1].page.waitForFunction(
+        () => document.getElementById("party-role").textContent.includes("你是房主"),
+        undefined,
+        { timeout: 40000 },
+      )
+      await clients[1].page.locator("#party-ai-count").selectOption("1")
+      await clients[2].page.waitForFunction(
+        () => document.getElementById("party-ai-count").value === "1",
+      )
+      await clients[1].page.locator("#party-close").click()
+      console.log(
+        JSON.stringify({
+          status: "PASS",
+          localOnly: true,
+          players: count,
+          lobbyOnly: true,
+          hostTransferAI: true,
+          lobbyControlsAccessible: true,
+          realHumanDevices: false,
+          scratch,
+        }),
+      )
+      return
+    }
     if (count === 8) {
       const ninth = await pageFor(9)
       await ninth.page.locator("#room-input").fill(code)

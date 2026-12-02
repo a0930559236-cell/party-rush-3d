@@ -15,6 +15,9 @@ export const SERVER_LIMITS = {
   frameBytes: 1024,
   stateHz: 15,
   stateBurst: 5,
+  stateOverflowHz: 0.5,
+  stateOverflowBurst: 5,
+  lobbyIdleMs: 3 * 60_000,
   controlHz: 0.2,
   controlBurst: 8,
   runtimeSecondsPerDay: 0,
@@ -39,7 +42,8 @@ export function runtimeChargeSeconds(load: RuntimeLoad): number {
   )
     throw new Error("Invalid runtime workload")
   if (load.bots) return 60
-  const perHuman = (SERVER_LIMITS.stateHz + SERVER_LIMITS.controlHz) / 20
+  const perHuman =
+    (SERVER_LIMITS.stateHz + SERVER_LIMITS.stateOverflowHz + SERVER_LIMITS.controlHz) / 20
   const baseline = 8 * perHuman + 1 + 1 / 60
   return Math.max(15, Math.ceil((60 * (load.humans * perHuman + 1 / 30 + 1 / 60)) / baseline))
 }
@@ -124,7 +128,7 @@ export function roomLimits(env: LimitEnv = {}): RoomLimits {
       production ? 0 : 1,
       production ? 256 : 4,
     ),
-    activeRooms: read("ACTIVE_ROOMS", production ? 3 : 2, 1, production ? 3 : 2),
+    activeRooms: read("ACTIVE_ROOMS", production ? 5 : 2, 1, production ? 5 : 2),
     maxPlayers: read("ROOM_MAX_PLAYERS", 8, 2, 8),
     connectionsPerRoom: read("CONNECTIONS_PER_ROOM", 16, 2, 32),
     messagesPerConnection: read(

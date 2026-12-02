@@ -43,6 +43,7 @@ export type UiHandlers = {
   onReady(ready: boolean): void
   onPartyStart?(): void
   onPartyClose?(): void
+  onPartyAI?(count: number): void
   onCancelOnline?(): void
   onLeaveLobby(): void
   onRestart(): void
@@ -408,10 +409,7 @@ export class Ui {
       this.handlers.onBackToMenu(),
     )
     query<HTMLButtonElement>(this.root, "#play-online").addEventListener("click", () => {
-      this.handlers.onPlayOnline(name(), this.colorIndex, null, {
-        fillBots: query<HTMLInputElement>(this.root, "#party-fill-bots").checked,
-        targetPlayers: Number(query<HTMLSelectElement>(this.root, "#party-target").value),
-      })
+      this.handlers.onPlayOnline(name(), this.colorIndex, null)
     })
     query<HTMLButtonElement>(this.root, "#join-room").addEventListener("click", () => {
       const code = roomInput.value.trim().toUpperCase()
@@ -427,6 +425,10 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#party-close").addEventListener("click", () =>
       this.handlers.onPartyClose?.(),
     )
+    query<HTMLSelectElement>(this.root, "#party-ai-count").addEventListener("change", (event) => {
+      if (event.currentTarget instanceof HTMLSelectElement)
+        this.handlers.onPartyAI?.(Number(event.currentTarget.value))
+    })
     query<HTMLButtonElement>(this.root, "#party-cancel").addEventListener("click", () =>
       this.handlers.onCancelOnline?.(),
     )
@@ -769,13 +771,40 @@ export class Ui {
   }
   private updatePartyControls(): void {
     const host = this.authority !== null && this.authority.context.hostId === this.authority.you
+    const humans = this.roomSnapshot?.players.filter((p) => !p.bot) ?? []
+    const onlineHumans = humans.filter((p) =>
+      this.authority?.members.some((m) => m.id === p.id && m.connected),
+    ).length
+    const match = this.authority?.context.match
+    const selector = query<HTMLSelectElement>(this.root, "#party-ai-count")
+    const maximum = Math.min(6, Math.max(0, (this.authority?.maxPlayers ?? 8) - humans.length))
+    const count = Math.min(
+      maximum,
+      match?.settings.aiCount ??
+        (match?.settings.fillBots ? Math.max(0, match.settings.targetPlayers - humans.length) : 0),
+    )
+    const values = Array.from(
+      { length: maximum + 1 },
+      (_, n) => `<option value="${n}">${n} 個</option>`,
+    ).join("")
+    if (selector.innerHTML !== values) selector.innerHTML = values
+    selector.value = String(count)
+    selector.disabled =
+      !host ||
+      !this.partyOnline ||
+      this.roomSnapshot?.phase !== "lobby" ||
+      (match?.rounds.length ?? 0) > 0
+    query<HTMLElement>(this.root, "#party-settings").hidden = !this.partyMode
+    query<HTMLElement>(this.root, "#party-start-requirement").textContent =
+      onlineHumans < 2
+        ? "至少需要 2 名真人玩家才能開始比賽"
+        : `真人 ${onlineHumans} 人，AI ${count} 個。${host ? "所有真人準備後開始。" : "由房主設定 AI。"}`
     const start = query<HTMLButtonElement>(this.root, "#party-start")
     start.hidden = !this.partyMode || !host
     start.disabled =
       !this.partyOnline ||
       this.roomSnapshot?.phase !== "lobby" ||
-      ((this.roomSnapshot?.players.length ?? 0) < 2 &&
-        this.authority?.context.match?.settings.fillBots !== true) ||
+      onlineHumans < 2 ||
       !this.roomSnapshot?.players.every(
         (p) =>
           p.ready && (p.bot || this.authority?.members.some((m) => m.id === p.id && m.connected)),
@@ -834,13 +863,17 @@ export class Ui {
     }
     const rows = matchStandings(match)
     const humans = this.roomSnapshot?.players.filter((p) => !p.bot).length ?? 0
-    const bots = this.roomSnapshot?.players.filter((p) => p.bot).length ?? 0
+    const bots =
+      this.roomSnapshot?.phase === "lobby" && match.entrants.length === 0
+        ? (match.settings.aiCount ??
+          (match.settings.fillBots ? Math.max(0, match.settings.targetPlayers - humans) : 0))
+        : (this.roomSnapshot?.players.filter((p) => p.bot).length ?? 0)
     const ownPoints = rows.find((r) => r.id === this.authority?.you)?.points ?? 0
     this.partyLabel = `房號 ${this.roomSnapshot?.code ?? ""} · 第 ${match.roundIndex + 1}/3 關 · 真人 ${humans} / AI ${bots} · 積分 ${ownPoints}`
     label.textContent = this.partyLabel
     board.textContent =
       rows.length === 0
-        ? `三關積分賽，不淘汰。${match.settings.fillBots ? `開局補 AI 至 ${Math.max(humans, match.settings.targetPlayers)} 人。` : "不補 AI。"}`
+        ? `三關積分賽，不淘汰。AI ${match.settings.aiCount ?? (match.settings.fillBots ? Math.max(0, match.settings.targetPlayers - humans) : 0)} 個，至少需要 2 名真人。`
         : `累積積分：${rows.map((r) => `${r.name}${r.bot ? " [AI]" : ""} ${r.points} 分`).join("、")}`
     query<HTMLButtonElement>(this.root, "#restart-btn").textContent = final ? "再玩三關" : "下一關"
   }

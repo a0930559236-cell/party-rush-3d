@@ -45,6 +45,8 @@ export function accessMessage(
     daily_attempts: "今日開房安全嘗試額度已用盡。",
     public_verification_limit: "今日真人驗證安全額度已用盡。",
     active_rooms: "目前房間已滿，請稍後再試。",
+    minimum_humans: "至少需要 2 名真人玩家才能開始比賽",
+    ai_settings_not_allowed: "AI 只能由房主在開賽前設定，請確認人數後再試。",
     creation_rate_limited: "開房太頻繁，請稍後重試（同一網路共用限流）。",
     creation_identity_unavailable: "無法確認連線來源，請稍後重試。",
     runtime_budget_exhausted: "今日多人資源安全預算已用盡；進行中的比賽將結束後關閉。",

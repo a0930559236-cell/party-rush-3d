@@ -82,7 +82,7 @@ describe("v2 host authority", () => {
       host = await f.join(true)
     await ready(f, host)
     await f.command(host, { type: "start" })
-    expect(host.last("error").code).toBe("start_not_allowed")
+    expect(host.last("error").code).toBe("minimum_humans")
     await f.join()
     await f.command(host, { type: "start" })
     expect((await saved(f))?.room.phase).toBe("lobby")

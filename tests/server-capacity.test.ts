@@ -12,7 +12,7 @@ import {
 
 test("weighted minutes keep the same total guard; AI pays full checkpoint cost and light rooms have a duration floor", () => {
   expect([1, 2, 4, 8].map((humans) => runtimeChargeSeconds({ humans, bots: false }))).toEqual([
-    15, 15, 27, 52,
+    15, 15, 27, 53,
   ])
   for (const humans of [1, 2, 4, 8]) expect(runtimeChargeSeconds({ humans, bots: true })).toBe(60)
   for (const humans of [0, 9, 1.5, NaN])
@@ -37,7 +37,7 @@ test("same-slot seat/AI upgrades charge only the difference, never refund, repla
   expect((await grant(2, false)).allowed).toBe(true)
   expect((await d.capacity(TEST_NOW)).runtimeSecondsUsed).toBe(27)
   expect((await grant(8, false)).allowed).toBe(true)
-  expect((await d.capacity(TEST_NOW)).runtimeSecondsUsed).toBe(52)
+  expect((await d.capacity(TEST_NOW)).runtimeSecondsUsed).toBe(53)
   expect((await grant(2, true)).allowed).toBe(true)
   expect((await d.capacity(TEST_NOW)).runtimeSecondsUsed).toBe(60)
   expect((await grant(2, true)).allowed).toBe(true)

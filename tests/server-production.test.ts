@@ -43,28 +43,28 @@ test("explicit Production HTTPS origin fails closed until configured and does no
       }),
     ).toBe(false)
 })
-test("Production defaults to three isolated rooms without a daily four-room product cap; initial service needs no admin Resume", async () => {
+test("Production defaults to five isolated rooms without a daily four-room product cap; initial service needs no admin Resume", async () => {
   const storage = new MemoryStorage(),
     d = new RoomDirectory(storage, prod)
   expect(INITIAL_CONTROL).toMatchObject({ allowCreate: true, allowStart: true })
   expect(prod).toMatchObject({
-    activeRooms: 3,
+    activeRooms: 5,
     maxPlayers: 8,
     roomsPerDay: 0,
     runtimeSecondsPerDay: 7200,
     creationIpBurst: 2,
   })
   const leases = []
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     const r = await d.reserve(TEST_NOW, () => i / 10)
     if (r.kind !== "reserved") throw Error(r.reason)
     await d.confirm(r.lease.code, r.lease.token)
     leases.push(r.lease)
   }
-  expect(await d.reserve(TEST_NOW, () => 0.4)).toEqual({ kind: "limited", reason: "active_rooms" })
-  expect(leases.map((l) => l.code)).toEqual(["0000", "1111", "2222"])
+  expect(await d.reserve(TEST_NOW, () => 0.6)).toEqual({ kind: "limited", reason: "active_rooms" })
+  expect(leases.map((l) => l.code)).toEqual(["0000", "1111", "2222", "3333", "4444"])
   for (const lease of leases) await d.release(lease.code, lease.token)
-  for (let i = 3; i < 9; i++) {
+  for (let i = 5; i < 9; i++) {
     const recovered = new RoomDirectory(storage, prod)
     const r = await recovered.reserve(TEST_NOW, () => i / 10)
     if (r.kind !== "reserved") throw Error(r.reason)

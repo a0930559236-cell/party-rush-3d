@@ -40,7 +40,10 @@ const commandSchema = z
   })
   .strict()
 export type PartyCommand = Omit<z.infer<typeof commandSchema>, "payload"> & {
-  payload: Exclude<ClientMessage, { type: "join" }> | { type: "start" | "close_room" }
+  payload:
+    | Exclude<ClientMessage, { type: "join" }>
+    | { type: "start" | "close_room" }
+    | { type: "set_ai"; count: number }
 }
 export function decodePartyCommand(raw: unknown): PartyCommand | null {
   const parsed = commandSchema.safeParse(raw)
@@ -54,11 +57,16 @@ export function decodePartyCommand(raw: unknown): PartyCommand | null {
     leave: ["type"],
     start: ["type"],
     close_room: ["type"],
+    set_ai: ["type", "count"],
   }
   const keys = typeof p.type === "string" ? fields[p.type] : undefined
   if (keys === undefined || Object.keys(p).some((key) => !keys.includes(key))) return null
   if (p.type === "start" || p.type === "close_room")
     return { ...parsed.data, payload: { type: p.type } }
+  if (p.type === "set_ai")
+    return typeof p.count === "number" && Number.isInteger(p.count) && p.count >= 0 && p.count <= 6
+      ? { ...parsed.data, payload: { type: "set_ai", count: p.count } }
+      : null
   try {
     const payload = decodeClientMessage(JSON.stringify(p))
     return payload.type === "join" ? null : { ...parsed.data, payload }

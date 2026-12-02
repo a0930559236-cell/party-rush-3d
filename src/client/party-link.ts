@@ -296,8 +296,13 @@ export class PartyLink {
   closeRoom(): void {
     if (this.isHost) this.send({ type: "close_room" })
   }
-  send(message: ClientMessage | { type: "start" | "close_room" }): void {
-    if (["start", "restart", "close_room"].includes(message.type) && !this.isHost) return
+  setAI(count: number): void {
+    if (this.isHost) this.send({ type: "set_ai", count })
+  }
+  send(
+    message: ClientMessage | { type: "start" | "close_room" } | { type: "set_ai"; count: number },
+  ): void {
+    if (["start", "restart", "close_room", "set_ai"].includes(message.type) && !this.isHost) return
     this.client?.send(message)
     if (message.type === "state" && this.recovery !== null)
       this.recovery.lastState = { ...message, id: asPlayerId(this.recovery.playerId) }

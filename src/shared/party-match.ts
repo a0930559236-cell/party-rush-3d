@@ -10,6 +10,7 @@ export const matchSettingsSchema = z
   .object({
     fillBots: z.boolean(),
     targetPlayers: z.number().int().min(2).max(8),
+    aiCount: z.number().int().min(0).max(6).optional(),
   })
   .strict()
 export type MatchSettings = z.infer<typeof matchSettingsSchema>

@@ -171,7 +171,9 @@ export class NetClient {
     })
   }
 
-  send(message: ClientMessage | { type: "start" | "close_room" }): void {
+  send(
+    message: ClientMessage | { type: "start" | "close_room" } | { type: "set_ai"; count: number },
+  ): void {
     const socket = this.socket
     if (
       socket === null ||

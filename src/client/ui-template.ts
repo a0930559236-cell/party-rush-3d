@@ -74,11 +74,6 @@ export const TEMPLATE = /* html */ `
       <button id="play-solo" class="btn btn--primary" type="button">開始遊戲</button>
       <button id="play-online" class="btn btn--secondary" type="button">開房間</button>
     </div>
-    <fieldset class="party-settings" id="party-settings">
-      <legend>多人三關積分賽</legend>
-      <label><input id="party-fill-bots" type="checkbox" /> 開局補 AI</label>
-      <label>目標總人數 <select id="party-target"><option value="2">2 人</option><option value="4">4 人</option><option value="8" selected>8 人</option></select></label>
-    </fieldset>
     <label class="field field--inline" id="room-field">
       <span class="field__label">房號</span>
       <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="請輸入 4 位數字房號" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
@@ -229,6 +224,11 @@ export const TEMPLATE = /* html */ `
     <p class="roomcode">房號 <strong id="room-code">----</strong></p>
     <p class="panel__hint"><span id="party-role"></span> <span id="party-count"></span></p>
     <p class="panel__hint" id="party-hint">把房號告訴朋友。所有人準備後，房主開始比賽。</p>
+    <fieldset class="party-settings" id="party-settings" hidden>
+      <legend>多人三關積分賽</legend>
+      <label>AI 數量 <select id="party-ai-count" aria-label="AI 數量"><option value="0">0 個</option></select></label>
+      <p class="panel__hint" id="party-start-requirement">至少需要 2 名真人玩家才能開始比賽</p>
+    </fieldset>
     <p class="panel__hint" id="party-scoreboard" hidden></p>
     <ul id="player-list" class="players"></ul>
     <div class="actions">

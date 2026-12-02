@@ -132,7 +132,7 @@
         "ROOM_LIFETIME_SEC": "3600",
         "ROOM_GRACE_SEC": "120",
         "ROOMS_PER_DAY": "0",
-        "ACTIVE_ROOMS": "3",
+        "ACTIVE_ROOMS": "5",
         "ROOM_MAX_PLAYERS": "8",
         "CONNECTIONS_PER_ROOM": "16",
         "MESSAGES_PER_CONNECTION": "60000",
