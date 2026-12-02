@@ -94,6 +94,9 @@ export type RoomRecord = {
   readonly control?: ServiceControl
   readonly graceRace?: boolean
   readonly closingReason?: string
+  readonly runtimeUntilMs?: number
+  readonly budgetStopAtMs?: number
+  readonly budgetStopReason?: string
 }
 export type SessionPorts = {
   readonly storage: RoomStorage
@@ -101,6 +104,10 @@ export type SessionPorts = {
   accept(socket: RoomSocket): void
   release(lease: RoomLease): Promise<void>
   readControl?(): Promise<ServiceControl>
+  chargeRuntime?(
+    lease: RoomLease,
+    nowMs: number,
+  ): Promise<{ allowed: boolean; untilMs: number; resetsAtMs: number }>
 }
 
 export function readAttachment(socket: RoomSocket): Attachment | null {
@@ -115,6 +122,8 @@ export class RoomSession {
   private armedAtMs: number | null = null
   private botRelayAtMs = 0
   private botSavedAtMs = 0
+  private nowMs = 0
+  private runtimeFailure = "runtime_budget_exhausted"
 
   constructor(
     private readonly ports: SessionPorts,
@@ -163,6 +172,7 @@ export class RoomSession {
   }
 
   async initialize(lease: RoomLease, seed: number, nowMs: number): Promise<boolean> {
+    this.nowMs = nowMs
     await this.load()
     if (this.record !== null) {
       if (this.record.lease.token === lease.token) return true
@@ -207,6 +217,8 @@ export class RoomSession {
     if (!resume && nowMs >= this.record.lease.expiresAtMs) return "room_expired"
     if (this.activeSockets().length >= this.limits.maxPlayers) return "room_full"
     if (this.record.connections >= this.limits.connectionsPerRoom) return "connection_limit"
+    if (!(await this.ensureRuntime(nowMs, true))) return this.runtimeFailure
+    if (this.record === null) return "room_not_found"
     this.record = { ...this.record, connections: this.record.connections + 1 }
     await this.persist()
     socket.serializeAttachment({
@@ -271,6 +283,8 @@ export class RoomSession {
   }
 
   async start(id: string, nowMs: number): Promise<boolean> {
+    this.nowMs = nowMs
+    if (this.startFailure(nowMs) !== null || !(await this.ensureRuntime(nowMs))) return false
     if (
       this.record === null ||
       this.room === null ||
@@ -361,7 +375,78 @@ export class RoomSession {
     return true
   }
 
+  startFailure(nowMs: number): string | null {
+    if (this.record?.budgetStopAtMs !== undefined)
+      return this.record.budgetStopReason ?? "runtime_budget_exhausted"
+    const match = this.record?.match
+    // Reserve enough wall time for all three maximum-length rounds, two idle
+    // intermissions and the original ceremony before the immutable lease expires.
+    const seriesMs =
+      3 * (PARTY_ROUND_MS + PARTY_FINISH_WINDOW_MS + NET.countdownSec * 1000) +
+      2 * this.limits.idleMs +
+      10000
+    return this.limits.production &&
+      match?.roundIndex === 0 &&
+      match.rounds.length === 0 &&
+      this.record !== null &&
+      nowMs + seriesMs >= this.record.lease.expiresAtMs
+      ? "room_expiring"
+      : null
+  }
+
+  private async ensureRuntime(nowMs: number, force = false): Promise<boolean> {
+    if (this.record === null || this.room === null) return false
+    if (
+      this.limits.runtimeSecondsPerDay === 0 ||
+      (!force && !this.room.players.some((p) => !p.bot))
+    )
+      return true
+    if (this.record.budgetStopAtMs !== undefined) {
+      if (nowMs < this.record.budgetStopAtMs) return true
+      this.runtimeFailure = this.record.budgetStopReason ?? "runtime_budget_exhausted"
+      await this.expire(this.runtimeFailure, nowMs)
+      return false
+    }
+    if ((this.record.runtimeUntilMs ?? 0) > nowMs) return true
+    let grant: { allowed: boolean; untilMs: number } | undefined
+    try {
+      grant = await this.ports.chargeRuntime?.(this.record.lease, nowMs)
+    } catch {
+      /* Fail closed; no unmetered fallback. */
+    }
+    if (
+      grant?.allowed &&
+      Number.isFinite(grant.untilMs) &&
+      grant.untilMs > nowMs &&
+      grant.untilMs <= nowMs + 60000
+    ) {
+      this.record = { ...this.record, runtimeUntilMs: grant.untilMs }
+      await this.persist()
+      return true
+    }
+    const reason = grant === undefined ? "runtime_budget_unavailable" : "runtime_budget_exhausted"
+    this.runtimeFailure = reason
+    if (this.room.phase === "racing") {
+      this.record = { ...this.record, budgetStopAtMs: nowMs + 200000, budgetStopReason: reason }
+      await this.persist()
+      await this.effects([
+        {
+          kind: "broadcast",
+          message: {
+            type: "error",
+            code: `${reason}_draining`,
+            message: "Resource budget exhausted; current race may finish, then room closes",
+          },
+        },
+      ])
+      return true
+    }
+    await this.expire(reason, nowMs)
+    return false
+  }
+
   async message(socket: RoomSocket, raw: string | ArrayBuffer, nowMs: number): Promise<void> {
+    this.nowMs = nowMs
     await this.load()
     if (this.record?.closingReason !== undefined) {
       await this.expire(this.record.closingReason, nowMs)
@@ -378,6 +463,7 @@ export class RoomSession {
       return
     }
     if (await this.expired(nowMs)) return
+    if (!(await this.ensureRuntime(nowMs))) return
     const bytes =
       typeof raw === "string" ? new TextEncoder().encode(raw).byteLength : raw.byteLength
     if (bytes > this.limits.frameBytes)
@@ -567,6 +653,7 @@ export class RoomSession {
   }
 
   async leave(socket: RoomSocket, nowMs: number): Promise<void> {
+    this.nowMs = nowMs
     await this.load()
     const attached = readAttachment(socket)
     if (attached === null) return
@@ -604,9 +691,11 @@ export class RoomSession {
   }
 
   async alarm(nowMs: number): Promise<void> {
+    this.nowMs = nowMs
     await this.load()
     this.armedAtMs = null
     if (this.room === null || this.record === null || (await this.expired(nowMs))) return
+    if (!(await this.ensureRuntime(nowMs))) return
     for (const socket of this.activeSockets()) {
       const a = readAttachment(socket)
       if (a !== null && !a.joined && nowMs >= a.openedAtMs + this.limits.joinMs) {
@@ -755,6 +844,9 @@ export class RoomSession {
     if (this.record === null || this.room === null) return
     const grace = this.record.graceRace && nowMs >= this.record.lease.expiresAtMs
     const deadlines = [grace ? hardExpiry(this.record.lease) : this.record.lease.expiresAtMs]
+    if (this.record.budgetStopAtMs !== undefined) deadlines.push(this.record.budgetStopAtMs)
+    else if (this.limits.runtimeSecondsPerDay > 0 && this.room.players.some((p) => !p.bot))
+      deadlines.push(this.record.runtimeUntilMs ?? nowMs + 60000)
     if (!grace && (this.room.phase === "lobby" || this.room.phase === "finished"))
       deadlines.push(this.record.idleAtMs)
     if (this.room.phase === "countdown" && this.room.phaseEndsAtMs !== null)
@@ -964,6 +1056,7 @@ export class RoomSession {
             this.record = {
               ...this.record,
               results,
+              idleAtMs: Math.min(this.record.lease.expiresAtMs, this.nowMs + this.limits.idleMs),
               ...(this.record.match === undefined
                 ? {}
                 : { match: scorePartyRound(this.record.match, results) }),

@@ -288,6 +288,8 @@ export class AuthenticatedRoomSession {
           return
         }
         if (type === "start") {
+          const failure = this.core.startFailure(now)
+          if (failure !== null) return this.deny(socket, failure)
           const allOnline =
             (record.room.players.filter((p) => !p.bot).length >= 2 ||
               record.match?.settings.fillBots === true) &&
@@ -435,6 +437,7 @@ export class AuthenticatedRoomSession {
           raceId: record.round,
           hostVersion: a.hostVersion,
           hostId: a.hostId,
+          roomExpiresAtMs: record.lease.expiresAtMs,
           course:
             record.match === undefined
               ? "sunrise-scramble"

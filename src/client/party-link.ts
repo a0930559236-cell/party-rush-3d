@@ -76,6 +76,8 @@ const terminal = new Set([
   "session_replaced",
   "connection_limit",
   "protocol_upgrade_required",
+  "runtime_budget_exhausted",
+  "runtime_budget_unavailable",
 ])
 const publicContext = (m: PartyContext): PartyContext => ({
   version: 3,
@@ -84,6 +86,7 @@ const publicContext = (m: PartyContext): PartyContext => ({
   raceId: m.raceId,
   hostVersion: m.hostVersion,
   hostId: m.hostId,
+  roomExpiresAtMs: m.roomExpiresAtMs,
   course: m.course,
   serverNowMs: m.serverNowMs,
   raceStartsAtMs: m.raceStartsAtMs,

@@ -39,8 +39,9 @@ export function controlFixture(limits: LimitEnv = {}, options: PublicRoomOptions
     const task = queue.then(async () => {
       const path = new URL(request.url).pathname
       calls.push(path)
-      const publicResult = await publicDirectoryRequest(directory, request, nowMs)
+      const publicResult = await publicDirectoryRequest(directory, request, nowMs, env.ENVIRONMENT)
       if (publicResult !== null) return publicResult
+      if (path === "/capacity") return Response.json(await directory.capacity(nowMs))
       if (path === "/reserve") {
         const result = await directory.reserve(
           nowMs,

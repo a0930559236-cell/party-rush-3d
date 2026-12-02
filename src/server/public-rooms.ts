@@ -26,16 +26,40 @@ export type PublicRoomOptions = {
   readonly siteverifyFetch?: SiteverifyFetcher
   readonly now?: () => number
 }
-export function publicFailure(reason: string): Response {
+export function publicFailure(reason: string, nowMs = Date.now(), environment = "local"): Response {
   const status =
-    reason === "service_paused"
+    reason === "service_paused" || reason === "creation_identity_unavailable"
       ? 503
       : reason === "creation_request_expired"
         ? 400
         : reason.startsWith("creation_request_") || reason === "turnstile_replayed"
           ? 409
           : 429
-  return jsonError(status, reason, "Public room creation is unavailable")
+  const resetsAtMs = [
+    "daily_rooms",
+    "daily_attempts",
+    "public_verification_limit",
+    "runtime_budget_exhausted",
+  ].includes(reason)
+    ? (Math.floor(nowMs / 86400000) + 1) * 86400000
+    : undefined
+  return Response.json(
+    {
+      error: {
+        code: reason,
+        message: "Public room creation is unavailable",
+        environment,
+        ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+      },
+    },
+    {
+      status,
+      headers:
+        resetsAtMs === undefined
+          ? {}
+          : { "Retry-After": String(Math.ceil((resetsAtMs - nowMs) / 1000)) },
+    },
+  )
 }
 
 /** Only reached through the private DIRECTORY binding, never routed by the public Worker. */
@@ -43,6 +67,7 @@ export async function publicDirectoryRequest(
   directory: RoomDirectory,
   request: Request,
   nowMs: number,
+  environment = "local",
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname
   if (!["/public/claim", "/public/reserve", "/public/reject"].includes(path)) return null
@@ -51,7 +76,9 @@ export async function publicDirectoryRequest(
     const parsed = publicClaimSchema.safeParse(await request.json())
     if (!parsed.success) return jsonError(400, "invalid_public_claim", "Invalid internal claim")
     const result = await directory.claimPublic(parsed.data, nowMs)
-    return result.kind === "limited" ? publicFailure(result.reason) : Response.json(result)
+    return result.kind === "limited"
+      ? publicFailure(result.reason, nowMs, environment)
+      : Response.json(result)
   }
   const parsed = publicReferenceSchema.safeParse(await request.json())
   if (!parsed.success)
@@ -61,7 +88,9 @@ export async function publicDirectoryRequest(
       ? Response.json({ ok: true })
       : jsonError(409, "claim_conflict", "Claim unavailable")
   const result = await directory.reservePublic(parsed.data, nowMs)
-  return result.kind === "limited" ? publicFailure(result.reason) : Response.json(result)
+  return result.kind === "limited"
+    ? publicFailure(result.reason, nowMs, environment)
+    : Response.json(result)
 }
 
 const claimResultSchema = z.discriminatedUnion("kind", [
@@ -152,6 +181,8 @@ export function createPublicRooms(options: PublicRoomOptions = {}) {
       return jsonError(400, "invalid_public_creation", "Invalid creation request")
     const body = parsed.data,
       nowMs = clock()
+    if (roomLimits(c.env).creationIpBurst > 0 && c.req.header("CF-Connecting-IP") === undefined)
+      return publicFailure("creation_identity_unavailable", nowMs, c.env.ENVIRONMENT)
     if (body.issuedAtMs > nowMs + 5000 || nowMs - body.issuedAtMs > PUBLIC_REQUEST_MS)
       return publicFailure("creation_request_expired")
     if (body.hostCredential === c.env.ADMIN_API_TOKEN || body.hostCredential === config.secret)
@@ -168,6 +199,18 @@ export function createPublicRooms(options: PublicRoomOptions = {}) {
       hostname: config.hostname,
       turnstileHash: await digest(body.turnstileToken),
       matchSettings: body.matchSettings,
+      ...(roomLimits(c.env).creationIpBurst > 0
+        ? {
+            sourceHash: await digest(
+              JSON.stringify([
+                "party-create-ip-v1",
+                config.secret,
+                new Date(nowMs).toISOString().slice(0, 10),
+                c.req.header("CF-Connecting-IP") ?? "unknown",
+              ]),
+            ),
+          }
+        : {}),
     }
     const directory = c.env.DIRECTORY.getByName("party-rush-room-directory-v1")
     const call = (path: string, data: unknown) =>

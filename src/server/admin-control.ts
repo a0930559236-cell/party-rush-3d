@@ -61,6 +61,14 @@ export function createAdminControl() {
     if (!result.ok) return jsonError(503, "control_unavailable", "Control state is unavailable")
     return c.json(controlSchema.parse(await result.json()))
   })
+  adminControl.get("/capacity", async (c) => {
+    const result = await c.env.DIRECTORY.getByName("party-rush-room-directory-v1").fetch(
+      new Request("https://directory/capacity"),
+    )
+    return result.ok
+      ? Response.json(await result.json())
+      : jsonError(503, "capacity_unavailable", "Capacity unavailable")
+  })
   adminControl.post("/control", async (c) => {
     const raw = await c.req.text()
     if (new TextEncoder().encode(raw).byteLength > 2048)

@@ -610,7 +610,7 @@ describe("public creation failure recovery and cross-boundary controls", () => {
       body = await f.body()
     expect((await f.request(body)).status).toBe(200)
     f.env.ENVIRONMENT = "production"
-    expect((await f.request(body)).status).toBe(409)
+    expect((await f.request(body, { "CF-Connecting-IP": "192.0.2.20" })).status).toBe(409)
     expect(f.verificationCalls).toBe(1)
   })
 })

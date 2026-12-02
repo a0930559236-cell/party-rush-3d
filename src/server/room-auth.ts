@@ -29,6 +29,7 @@ export const publicClaimSchema = z
     turnstileHash: hash,
     binding: hash,
     matchSettings: matchSettingsSchema.optional(),
+    sourceHash: hash.optional(),
   })
   .strict()
 export type PublicClaim = z.infer<typeof publicClaimSchema>

@@ -73,6 +73,7 @@ export type PartyContext = {
   raceId: number
   hostVersion: number
   hostId: string | null
+  roomExpiresAtMs?: number | undefined
   course: PartyCourse
   match?: PartyMatch | undefined
   serverNowMs: number
@@ -103,6 +104,7 @@ export function decodePartyServerMessage(raw: string): PartyServerMessage {
         ...context,
         hostVersion: z.number().int().positive(),
         hostId: z.string().nullable(),
+        roomExpiresAtMs: z.number().finite().optional(),
         course: z.enum(PARTY_COURSES),
         match: partyMatchSchema.optional(),
         serverNowMs: z.number(),

@@ -15,7 +15,12 @@ export class RoomDirectoryDurableObject extends DurableObject<LimitEnv> {
   override fetch(request: Request): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const url = new URL(request.url)
-      const publicResult = await publicDirectoryRequest(this.directory, request, Date.now())
+      const publicResult = await publicDirectoryRequest(
+        this.directory,
+        request,
+        Date.now(),
+        this.env.ENVIRONMENT,
+      )
       if (publicResult !== null) return publicResult
       if (request.method === "POST" && url.pathname === "/reserve") {
         const parsed = creationCommandSchema.safeParse(await request.json())
@@ -44,6 +49,15 @@ export class RoomDirectoryDurableObject extends DurableObject<LimitEnv> {
       }
       if (request.method === "GET" && url.pathname === "/control")
         return Response.json(await this.directory.control())
+      if (request.method === "GET" && url.pathname === "/capacity")
+        return Response.json(await this.directory.capacity(Date.now()))
+      if (request.method === "POST" && url.pathname === "/runtime") {
+        const parsed = referenceSchema.safeParse(await request.json())
+        if (!parsed.success) return jsonError(400, "invalid_reference", "Invalid room reference")
+        return Response.json(
+          await this.directory.chargeRuntime(parsed.data.code, parsed.data.token, Date.now()),
+        )
+      }
       if (request.method === "POST" && url.pathname === "/control") {
         const parsed = controlCommandSchema.safeParse(await request.json())
         if (!parsed.success) return jsonError(400, "invalid_control", "Invalid control command")

@@ -7,13 +7,12 @@ import {
   PUBLIC_PENDING_MS,
   PUBLIC_RECEIPT_MS,
   PUBLIC_REQUEST_MS,
-  PUBLIC_VERIFICATIONS_PER_DAY,
   type PublicAttempt,
   type PublicClaim,
   type PublicReference,
   roomOwnerSchema,
 } from "./room-auth"
-import { type RoomLimits, roomLimits } from "./server-policy"
+import { type Bucket, type RoomLimits, roomLimits, takeToken } from "./server-policy"
 import {
   type ControlCommand,
   controlSchema,
@@ -70,6 +69,11 @@ type DirectoryRecord = {
   readonly publicAttempts: readonly PublicAttempt[]
   readonly publicDay: string
   readonly publicCount: number
+  readonly creationRates: readonly { key: string; bucket: Bucket }[]
+  readonly creationGlobal: Bucket
+  readonly runtimeDay: string
+  readonly runtimeSeconds: number
+  readonly runtimeGrants: readonly { token: string; slot: number }[]
   readonly creationRequests: readonly (CreationCommand & {
     readonly code: string
     readonly token: string
@@ -105,6 +109,9 @@ export type PublicClaimResult =
         | "creation_request_used"
         | "turnstile_replayed"
         | "public_verification_limit"
+        | "creation_rate_limited"
+        | "creation_identity_unavailable"
+        | "runtime_budget_exhausted"
         | "service_paused"
     }
 
@@ -132,6 +139,11 @@ export class RoomDirectory {
               publicAttempts: [],
               publicDay: "",
               publicCount: 0,
+              creationRates: [],
+              creationGlobal: { tokens: 6, atMs: 0 },
+              runtimeDay: "",
+              runtimeSeconds: 0,
+              runtimeGrants: [],
             }
           : {
               ...stored,
@@ -143,6 +155,11 @@ export class RoomDirectory {
               publicAttempts: stored.publicAttempts ?? [],
               publicDay: stored.publicDay ?? "",
               publicCount: stored.publicCount ?? 0,
+              creationRates: stored.creationRates ?? [],
+              creationGlobal: stored.creationGlobal ?? { tokens: 6, atMs: 0 },
+              runtimeDay: stored.runtimeDay ?? "",
+              runtimeSeconds: stored.runtimeSeconds ?? 0,
+              runtimeGrants: stored.runtimeGrants ?? [],
               leases: stored.leases.map((lease) => ({
                 ...leaseSchema.parse(lease),
                 confirmed: lease.confirmed ?? true,
@@ -200,8 +217,12 @@ export class RoomDirectory {
     const usedCodes = sameDay ? current.usedCodes : []
     const createdCount = sameDay ? current.createdCount : 0
     const attempts = sameDay ? current.attempts : 0
-    if (createdCount >= this.limits.roomsPerDay) return { kind: "limited", reason: "daily_rooms" }
-    if (attempts >= this.limits.reservationAttemptsPerDay)
+    if (this.limits.roomsPerDay > 0 && createdCount >= this.limits.roomsPerDay)
+      return { kind: "limited", reason: "daily_rooms" }
+    if (
+      this.limits.reservationAttemptsPerDay > 0 &&
+      attempts >= this.limits.reservationAttemptsPerDay
+    )
       return { kind: "limited", reason: "daily_attempts" }
     if (leases.length >= this.limits.activeRooms) return { kind: "limited", reason: "active_rooms" }
     const ownerProof =
@@ -308,13 +329,49 @@ export class RoomDirectory {
       return { kind: "limited", reason: "turnstile_replayed" }
     const day = new Date(nowMs).toISOString().slice(0, 10)
     const count = current.publicDay === day ? current.publicCount : 0
-    if (count >= PUBLIC_VERIFICATIONS_PER_DAY || retained.length >= 128)
+    if (
+      this.limits.runtimeSecondsPerDay > 0 &&
+      current.runtimeDay === day &&
+      current.runtimeSeconds >= this.limits.runtimeSecondsPerDay
+    )
+      return { kind: "limited", reason: "runtime_budget_exhausted" }
+    if (
+      count >= this.limits.publicVerificationsPerDay ||
+      retained.length >= Math.max(128, 2 * this.limits.publicVerificationsPerDay)
+    )
       return { kind: "limited", reason: "public_verification_limit" }
+    let rates = current.creationRates,
+      global = current.creationGlobal
+    if (this.limits.creationIpBurst > 0) {
+      if (claim.sourceHash === undefined)
+        return { kind: "limited", reason: "creation_identity_unavailable" }
+      const next = takeToken(
+        rates.find((r) => r.key === claim.sourceHash)?.bucket ?? {
+          tokens: this.limits.creationIpBurst,
+          atMs: nowMs,
+        },
+        nowMs,
+        1 / 300,
+        this.limits.creationIpBurst,
+      )
+      const nextGlobal = takeToken(global, nowMs, 1 / 30, 6)
+      if (next === null || nextGlobal === null)
+        return { kind: "limited", reason: "creation_rate_limited" }
+      rates = [
+        ...rates
+          .filter((r) => r.key !== claim.sourceHash && nowMs - r.bucket.atMs < 86400000)
+          .slice(-255),
+        { key: claim.sourceHash, bucket: next },
+      ]
+      global = nextGlobal
+    }
     const claimId = crypto.randomUUID()
     await this.save({
       ...current,
       publicDay: day,
       publicCount: count + 1,
+      creationRates: rates,
+      creationGlobal: global,
       publicAttempts: [...retained, { ...claim, claimId, createdAtMs: nowMs, status: "verifying" }],
     })
     return { kind: "verify", claimId }
@@ -439,6 +496,56 @@ export class RoomDirectory {
   async control(): Promise<ServiceControl> {
     await this.load()
     return this.current().control
+  }
+
+  /** Atomic per-minute runtime reservation. Repeated room/alarm delivery is idempotent. */
+  async chargeRuntime(
+    code: string,
+    token: string,
+    nowMs: number,
+  ): Promise<{ allowed: boolean; untilMs: number; resetsAtMs: number }> {
+    await this.load()
+    const current = this.current(),
+      day = new Date(nowMs).toISOString().slice(0, 10),
+      slot = Math.floor(nowMs / 60000),
+      resetsAtMs = (Math.floor(nowMs / 86400000) + 1) * 86400000,
+      untilMs = (slot + 1) * 60000
+    const lease = current.leases.find(
+      (l) => l.code === code && l.token === token && l.confirmed && hardExpiry(l) > nowMs,
+    )
+    if (!lease || lease.control.terminateEpoch !== current.control.terminateEpoch)
+      return { allowed: false, untilMs: nowMs, resetsAtMs }
+    if (this.limits.runtimeSecondsPerDay === 0) return { allowed: true, untilMs, resetsAtMs }
+    const grants = current.runtimeDay === day ? current.runtimeGrants : [],
+      used = current.runtimeDay === day ? current.runtimeSeconds : 0
+    if (grants.some((g) => g.token === token && g.slot === slot))
+      return { allowed: true, untilMs, resetsAtMs }
+    if (used + 60 > this.limits.runtimeSecondsPerDay)
+      return { allowed: false, untilMs: nowMs, resetsAtMs }
+    await this.save({
+      ...current,
+      runtimeDay: day,
+      runtimeSeconds: used + 60,
+      runtimeGrants: [...grants.filter((g) => g.slot === slot), { token, slot }],
+    })
+    return { allowed: true, untilMs, resetsAtMs }
+  }
+
+  /** Protected management summary; no player identities, credentials or room codes. */
+  async capacity(nowMs: number) {
+    await this.load()
+    const r = this.current(),
+      day = new Date(nowMs).toISOString().slice(0, 10)
+    return {
+      activeRooms: r.leases.filter((l) => hardExpiry(l) > nowMs).length,
+      maxRooms: this.limits.activeRooms,
+      maxPlayers: this.limits.maxPlayers,
+      createdToday: r.day === day ? r.createdCount : 0,
+      roomsPerDay: this.limits.roomsPerDay || null,
+      runtimeSecondsUsed: r.runtimeDay === day ? r.runtimeSeconds : 0,
+      runtimeSecondsLimit: this.limits.runtimeSecondsPerDay || null,
+      resetsAtMs: (Math.floor(nowMs / 86400000) + 1) * 86400000,
+    }
   }
   async updateControl(command: ControlCommand, nowMs: number): Promise<ControlUpdate> {
     await this.load()

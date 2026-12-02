@@ -269,19 +269,19 @@
   gap: 6px;
 }
 [data-party="true"] .hud {
-  top: 104px;
+  top: var(--party-bar-bottom, 104px);
 }
 [data-party="true"] .toast {
   bottom: calc(26% + 12px);
   max-width: 65%;
 }
 [data-party="true"] .touch__small--pause {
-  top: 180px;
+  top: calc(var(--party-bar-bottom, 104px) + 76px);
 }
 [data-party="true"] .screen--lobby .panel,
 [data-party="true"] .screen--finish .panel {
-  margin-top: 70px;
-  max-height: calc(100dvh - 100px);
+  margin-top: calc(var(--party-bar-bottom, 104px) - 24px);
+  max-height: calc(100dvh - var(--party-bar-bottom, 104px) - 24px);
   overflow-y: auto;
 }
 [data-party="true"] .panel--finish {
@@ -315,6 +315,6 @@
     font-size: 12px;
   }
   [data-party="true"] .hud {
-    top: 112px;
+    top: var(--party-bar-bottom, 112px);
   }
 }

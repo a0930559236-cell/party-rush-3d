@@ -21,24 +21,42 @@ const roomSchema = z.object({
 })
 export type CreatedRoom = z.infer<typeof roomSchema> & { hostCredential: string }
 export class PartyAccessError extends Error {
-  constructor(readonly code: string) {
-    super(accessMessage(code))
+  constructor(
+    readonly code: string,
+    details?: { environment?: string; resetsAtMs?: number },
+  ) {
+    super(accessMessage(code, details))
   }
 }
-export function accessMessage(code: string): string {
+export function accessMessage(
+  code: string,
+  details?: { environment?: string; resetsAtMs?: number },
+): string {
   const messages: Record<string, string> = {
     secure_context: "請使用 HTTPS 或 localhost 遊玩。",
     service_paused: "線上遊玩目前已停止，單人遊戲還可遊玩。",
     public_creation_not_configured: "現在無法開房間。",
-    turnstile_rejected: "Turnstile 失敗，請重試。",
+    turnstile_rejected: "Turnstile 失敗，請重新點擊開房間並完成驗證。",
     turnstile_expired_or_used: "Turnstile 已過期，請再試一次。",
     turnstile_unavailable: "無法載入 Turnstile，請再試一次。",
     cancelled: "已停止連線。",
-    daily_rooms: "房間額度已用完，請等一下再試。",
-    active_rooms: "目前房間已滿，請等一下再試。",
+    daily_rooms:
+      details?.environment === "staging" ? "今日測試房間額度已用盡。" : "今日服務安全額度已用盡。",
+    daily_attempts: "今日開房安全嘗試額度已用盡。",
+    public_verification_limit: "今日真人驗證安全額度已用盡。",
+    active_rooms: "目前房間已滿，請稍後再試。",
+    creation_rate_limited: "開房太頻繁，請稍後重試（同一網路共用限流）。",
+    creation_identity_unavailable: "無法確認連線來源，請稍後重試。",
+    runtime_budget_exhausted: "今日多人資源安全預算已用盡；進行中的比賽將結束後關閉。",
+    room_expiring: "房間剩餘時間不足以完成新一輪三關，請重新開房。",
+    runtime_budget_unavailable: "資源控管暫時無法連線，請稍後重試。",
+    runtime_budget_exhausted_draining:
+      "今日多人資源安全預算已用盡，目前這一關可結束，但無法開始下一關。",
+    runtime_budget_unavailable_draining:
+      "資源控管暫時無法連線，目前這一關可結束，但無法開始下一關。",
     rate_limited: "操作太快，請等一下再試。",
     processing: "房間還在開啟中，請按開房間重試。",
-    network: "無法連線，請重新連線。",
+    network: "連線失敗，請稍後重試。",
     room_full: "房間已滿。",
     room_not_found: "房號不存在或已過期。",
     host_closed_room: "房主已關閉房間。",
@@ -53,7 +71,17 @@ export function accessMessage(code: string): string {
     new_races_paused: "目前暫停開始新比賽。",
     finish_not_verified: "還未通過終點檢查，請繼續比賽。",
   }
-  return messages[code] ?? "連線失敗，請等一下再試。"
+  const text = messages[code] ?? "連線失敗，請稍後重試。"
+  const retry = details?.resetsAtMs
+  return typeof retry === "number" &&
+    Number.isFinite(retry) &&
+    retry > Date.now() &&
+    retry < 8.64e15
+    ? `${text} 可於 ${new Date(retry)
+        .toISOString()
+        .replace("T", " ")
+        .replace(/\.\d{3}Z$/, " UTC")} 後重試。`
+    : text
 }
 export function requireSecureParty(): Crypto {
   const source = globalThis.crypto
@@ -289,15 +317,22 @@ export class PartyAccess {
       }
       if (!response.ok) {
         let code = response.status === 429 ? "rate_limited" : "network"
+        let resetsAtMs: number | undefined
         try {
-          const error = (await response.json()) as { error?: { code?: string } }
+          const error = (await response.json()) as {
+            error?: { code?: string; resetsAtMs?: number }
+          }
           code = error.error?.code ?? code
+          resetsAtMs = error.error?.resetsAtMs
         } catch {
           /* No response body is logged. */
         }
         if (response.status < 500 || code === "service_paused" || code.startsWith("turnstile_"))
           this.attempt = null
-        throw new PartyAccessError(code)
+        throw new PartyAccessError(code, {
+          environment: config.environment,
+          ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+        })
       }
       const parsed = roomSchema.safeParse(await response.json())
       if (!parsed.success || parsed.data.environment !== config.environment)

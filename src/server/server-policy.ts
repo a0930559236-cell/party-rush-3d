@@ -17,6 +17,9 @@ export const SERVER_LIMITS = {
   stateBurst: 5,
   controlHz: 0.2,
   controlBurst: 8,
+  runtimeSecondsPerDay: 0,
+  creationIpBurst: 0,
+  publicVerificationsPerDay: 32,
 } as const
 
 export const PAGES_ORIGIN = "https://a0930559236-cell.github.io"
@@ -28,6 +31,7 @@ export type PolicyEnv = {
   readonly ADMIN_CONTROL_ENABLED?: string
   readonly ADMIN_API_TOKEN?: string
   readonly STAGING_TEST_ORIGIN?: string
+  readonly PRODUCTION_ORIGIN?: string
   readonly PUBLIC_ROOM_CREATION_ENABLED?: string
   readonly TURNSTILE_SECRET_KEY?: string
   readonly TURNSTILE_EXPECTED_HOSTNAME?: string
@@ -43,7 +47,11 @@ export type LimitEnv = Partial<
     | "CONNECTIONS_PER_ROOM"
     | "MESSAGES_PER_CONNECTION"
     | "RESERVATIONS_PER_DAY"
-    | "INGRESS_IP_BURST",
+    | "INGRESS_IP_BURST"
+    | "ENVIRONMENT"
+    | "ROOM_RUNTIME_PER_DAY_SEC"
+    | "CREATE_IP_BURST"
+    | "PUBLIC_VERIFICATIONS_PER_DAY",
     string
   >
 >
@@ -58,6 +66,9 @@ export type RoomLimits = Omit<
   | "messagesPerConnection"
   | "reservationAttemptsPerDay"
   | "ingressIpBurst"
+  | "runtimeSecondsPerDay"
+  | "creationIpBurst"
+  | "publicVerificationsPerDay"
 > & {
   roomLifetimeMs: number
   roomGraceMs: number
@@ -68,8 +79,13 @@ export type RoomLimits = Omit<
   messagesPerConnection: number
   reservationAttemptsPerDay: number
   ingressIpBurst: number
+  runtimeSecondsPerDay: number
+  creationIpBurst: number
+  publicVerificationsPerDay: number
+  production: boolean
 }
 export function roomLimits(env: LimitEnv = {}): RoomLimits {
+  const production = env.ENVIRONMENT === "production"
   const read = (key: keyof LimitEnv, fallback: number, min: number, max: number): number => {
     if (env[key] === undefined) return fallback
     const value = Number(env[key])
@@ -79,15 +95,45 @@ export function roomLimits(env: LimitEnv = {}): RoomLimits {
   }
   const limits = {
     ...SERVER_LIMITS,
-    roomLifetimeMs: read("ROOM_LIFETIME_SEC", SERVER_LIMITS.roomLifetimeMs / 1000, 60, 1800) * 1000,
+    production,
+    roomLifetimeMs:
+      read("ROOM_LIFETIME_SEC", production ? 3600 : 900, 60, production ? 3600 : 1800) * 1000,
     roomGraceMs: read("ROOM_GRACE_SEC", 120, 0, 120) * 1000,
-    roomsPerDay: read("ROOMS_PER_DAY", 4, 1, 4),
-    activeRooms: read("ACTIVE_ROOMS", 2, 1, 2),
+    roomsPerDay: read(
+      "ROOMS_PER_DAY",
+      production ? 0 : 4,
+      production ? 0 : 1,
+      production ? 256 : 4,
+    ),
+    activeRooms: read("ACTIVE_ROOMS", production ? 3 : 2, 1, production ? 3 : 2),
     maxPlayers: read("ROOM_MAX_PLAYERS", 8, 2, 8),
     connectionsPerRoom: read("CONNECTIONS_PER_ROOM", 16, 2, 32),
-    messagesPerConnection: read("MESSAGES_PER_CONNECTION", 17000, 1000, 30000),
-    reservationAttemptsPerDay: read("RESERVATIONS_PER_DAY", 8, 1, 16),
+    messagesPerConnection: read(
+      "MESSAGES_PER_CONNECTION",
+      production ? 60000 : 17000,
+      1000,
+      production ? 60000 : 30000,
+    ),
+    reservationAttemptsPerDay: read(
+      "RESERVATIONS_PER_DAY",
+      production ? 0 : 8,
+      production ? 0 : 1,
+      production ? 512 : 16,
+    ),
     ingressIpBurst: read("INGRESS_IP_BURST", 10, 10, 24),
+    runtimeSecondsPerDay: read(
+      "ROOM_RUNTIME_PER_DAY_SEC",
+      production ? 7200 : 0,
+      production ? 60 : 0,
+      7200,
+    ),
+    creationIpBurst: read("CREATE_IP_BURST", production ? 2 : 0, production ? 1 : 0, 6),
+    publicVerificationsPerDay: read(
+      "PUBLIC_VERIFICATIONS_PER_DAY",
+      production ? 256 : 32,
+      1,
+      production ? 256 : 32,
+    ),
   }
   const expected =
     Math.ceil(
@@ -98,7 +144,7 @@ export function roomLimits(env: LimitEnv = {}): RoomLimits {
   if (
     limits.messagesPerConnection < expected ||
     limits.connectionsPerRoom < limits.maxPlayers ||
-    limits.reservationAttemptsPerDay < limits.roomsPerDay
+    (limits.reservationAttemptsPerDay > 0 && limits.reservationAttemptsPerDay < limits.roomsPerDay)
   )
     throw new Error("Inconsistent server limits")
   return limits
@@ -109,6 +155,21 @@ const isLoopback = (hostname: string): boolean =>
 
 /** Local origins must be explicit AND the API must itself be running on loopback. */
 export function allowedOrigin(origin: string, requestUrl: string, env: PolicyEnv): boolean {
+  if (env.ENVIRONMENT === "production") {
+    const configured = env.PRODUCTION_ORIGIN ?? PAGES_ORIGIN
+    try {
+      const url = new URL(configured)
+      return (
+        origin === configured &&
+        url.origin === configured &&
+        url.protocol === "https:" &&
+        !configured.includes("*") &&
+        !["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"].includes(url.hostname)
+      )
+    } catch {
+      return false
+    }
+  }
   if (env.ENVIRONMENT === "staging") {
     const configured = env.STAGING_TEST_ORIGIN
     if (configured === undefined || origin !== configured || configured.includes("*")) return false

@@ -126,17 +126,22 @@
       "vars": {
         "MULTIPLAYER_ENABLED": "false",
         "ENVIRONMENT": "production",
+        "PRODUCTION_ORIGIN": "",
         "LOCAL_ORIGINS": "",
         "ADMIN_CONTROL_ENABLED": "false",
-        "ROOM_LIFETIME_SEC": "1800",
+        "ROOM_LIFETIME_SEC": "3600",
         "ROOM_GRACE_SEC": "120",
-        "ROOMS_PER_DAY": "4",
-        "ACTIVE_ROOMS": "2",
+        "ROOMS_PER_DAY": "0",
+        "ACTIVE_ROOMS": "3",
         "ROOM_MAX_PLAYERS": "8",
-        "CONNECTIONS_PER_ROOM": "32",
-        "MESSAGES_PER_CONNECTION": "30000",
-        "RESERVATIONS_PER_DAY": "8",
-        "INGRESS_IP_BURST": "24"
+        "CONNECTIONS_PER_ROOM": "16",
+        "MESSAGES_PER_CONNECTION": "60000",
+        "RESERVATIONS_PER_DAY": "0",
+        "INGRESS_IP_BURST": "24",
+        "ROOM_RUNTIME_PER_DAY_SEC": "7200",
+        "CREATE_IP_BURST": "2",
+        "PUBLIC_VERIFICATIONS_PER_DAY": "256",
+        "PUBLIC_ROOM_CREATION_ENABLED": "false"
       },
       "durable_objects": {
         "bindings": [
@@ -149,7 +154,8 @@
             "class_name": "RoomDirectoryDurableObject"
           }
         ]
-      }
+      },
+      "routes": []
     }
   }
 }

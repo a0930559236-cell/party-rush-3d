@@ -164,6 +164,7 @@ export class Ui {
   private authority: PartyAuthority | null = null
   private partyOnline = false
   private roomSnapshot: RoomSnapshot | null = null
+  private partyLabel = ""
 
   constructor(root: HTMLElement, handlers: UiHandlers, options: UiOptions) {
     this.root = root
@@ -190,6 +191,18 @@ export class Ui {
     query<HTMLInputElement>(root, "#fps-toggle").checked = options.settings.showFps
     this.setSoundLabel(options.settings.muted)
     this.wire()
+    const bar = query<HTMLElement>(root, "#party-bar")
+    const observer = new ResizeObserver(() => {
+      if (!bar.isConnected) {
+        observer.disconnect()
+        return
+      }
+      root.style.setProperty(
+        "--party-bar-bottom",
+        `${Math.ceil(bar.getBoundingClientRect().bottom) + 12}px`,
+      )
+    })
+    observer.observe(bar)
   }
 
   private get playerName(): string {
@@ -823,7 +836,8 @@ export class Ui {
     const humans = this.roomSnapshot?.players.filter((p) => !p.bot).length ?? 0
     const bots = this.roomSnapshot?.players.filter((p) => p.bot).length ?? 0
     const ownPoints = rows.find((r) => r.id === this.authority?.you)?.points ?? 0
-    label.textContent = `房號 ${this.roomSnapshot?.code ?? ""} · 第 ${match.roundIndex + 1}/3 關 · 真人 ${humans} / AI ${bots} · 積分 ${ownPoints}`
+    this.partyLabel = `房號 ${this.roomSnapshot?.code ?? ""} · 第 ${match.roundIndex + 1}/3 關 · 真人 ${humans} / AI ${bots} · 積分 ${ownPoints}`
+    label.textContent = this.partyLabel
     board.textContent =
       rows.length === 0
         ? `三關積分賽，不淘汰。${match.settings.fillBots ? `開局補 AI 至 ${Math.max(humans, match.settings.targetPlayers)} 人。` : "不補 AI。"}`
@@ -838,6 +852,14 @@ export class Ui {
     if (label.hidden || deadline == null) return
     const remaining = Math.max(0, Math.ceil((deadline - serverNowMs) / 1000))
     const text = remaining > 0 ? `第一名已完賽！剩餘 ${remaining} 秒` : "時間到，等待伺服器結算…"
+    if (label.textContent !== text) label.textContent = text
+  }
+
+  setPartyRoomTime(expiresAtMs: number | undefined, serverNowMs: number): void {
+    if (expiresAtMs === undefined || !this.partyMode) return
+    const minutes = Math.max(0, Math.ceil((expiresAtMs - serverNowMs) / 60000))
+    const label = query<HTMLElement>(this.root, "#party-round")
+    const text = `${this.partyLabel} · 房間剩餘 ${minutes} 分${minutes <= 3 ? "，即將關閉" : ""}`
     if (label.textContent !== text) label.textContent = text
   }
 

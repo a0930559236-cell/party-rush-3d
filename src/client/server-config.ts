@@ -43,6 +43,12 @@ export const SERVER_TARGET: ServerTarget = parseServerTarget(
 export const multiplayerEnabled = (target: ServerTarget = SERVER_TARGET): boolean =>
   target.kind !== "none"
 
+/** Invitation codes remain strings; duplicate/invalid parameters never auto-join. */
+export function invitedRoomCode(search: string): string | null {
+  const values = new URLSearchParams(search).getAll("room")
+  return values.length === 1 && /^[0-9]{4}$/.test(values[0] ?? "") ? (values[0] ?? null) : null
+}
+
 /** URL for an HTTP endpoint such as `/api/rooms`. Same-origin keeps the relative path. */
 export function apiUrl(path: string, target: ServerTarget = SERVER_TARGET): string {
   return target.kind === "remote" ? `${target.base}${path}` : path

@@ -42,7 +42,8 @@ const server = http.createServer((req, res) => {
     )
     return
   }
-  const file = assets.get(req.url === "/" ? "/index.html" : req.url)
+  const pathname = new URL(req.url, "http://localhost").pathname
+  const file = assets.get(pathname === "/" ? "/index.html" : pathname)
   if (!file) {
     res.writeHead(404).end()
     return
@@ -113,6 +114,21 @@ async function main() {
     const page = await context.newPage(),
       errors = []
     page.on("pageerror", (e) => errors.push(e.message))
+    await page.goto(origin)
+    await page.waitForFunction(() => !!window.wobble)
+    const input = page.locator("#room-input")
+    assert.equal(await input.inputValue(), "")
+    assert.equal(await input.getAttribute("placeholder"), "請輸入 4 位數字房號")
+    assert.equal(await input.getAttribute("inputmode"), "numeric")
+    await input.fill("0482")
+    assert.equal(await input.inputValue(), "0482")
+    await input.clear()
+    await page.screenshot({
+      path: path.join(work, `room-input-${mobile ? "mobile" : "desktop"}.png`),
+    })
+    await page.goto(`${origin}/?room=0482`)
+    await page.waitForFunction(() => !!window.wobble)
+    assert.equal(await page.locator("#room-input").inputValue(), "0482")
     await page.goto(origin)
     await page.waitForFunction(() => !!window.wobble)
     // Every literal required selector, including lookups outside Ui's constructor.

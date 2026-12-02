@@ -81,7 +81,7 @@ import { localFinisherId, placementLabel, rankFinishers } from "./race-results"
 import { RemoteRunners } from "./remote-runners"
 import type { SceneKit } from "./scene-kit"
 import { chooseAntialias, createSceneKit } from "./scene-kit"
-import { multiplayerEnabled } from "./server-config"
+import { invitedRoomCode, multiplayerEnabled } from "./server-config"
 import type { Profile, QualityLevel, Settings } from "./storage"
 import { loadProfile, loadSettings, saveProfile, saveSettings } from "./storage"
 import type { RoundSummary } from "./survival-run"
@@ -334,7 +334,7 @@ export class Game {
     this.remotes = new RemoteRunners(this.kit.scene)
     this.npcs = new NpcPack(this.kit.scene, this.course)
     this.party = new PartyLink(partyEvents(this.partyPorts()))
-    this.ui.setRecoveryCode(this.party.savedCode)
+    this.ui.setRecoveryCode(invitedRoomCode(globalThis.location.search) ?? this.party.savedCode)
     this.runner = new LocalRunner(this.kit.scene, this.course, RUNNER_COLORS[0] ?? "#FF7A5C")
     this.wear(loadProfile())
     const game = this
@@ -1204,6 +1204,8 @@ export class Game {
     if (this.clock.phase === "racing" && !playerHome) this.ui.setTimer(this.clock.raceMs)
     if (this.director.currentMode === "party")
       this.ui.setPartyFinishCountdown(this.party.context?.match, this.clock.serverNowMs)
+    if (this.director.currentMode === "party")
+      this.ui.setPartyRoomTime(this.party.context?.roomExpiresAtMs, this.clock.serverNowMs)
 
     const locked = this.clock.locked
     // A player who is home stands still while the rest of the field races on.

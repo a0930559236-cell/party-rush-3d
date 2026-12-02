@@ -81,7 +81,7 @@ export const TEMPLATE = /* html */ `
     </fieldset>
     <label class="field field--inline" id="room-field">
       <span class="field__label">房號</span>
-      <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="4827" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
+      <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="請輸入 4 位數字房號" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
       <button id="join-room" class="btn btn--secondary" type="button">加入房間</button>
     </label>
     <div class="menu-row">

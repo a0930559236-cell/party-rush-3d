@@ -12,8 +12,9 @@ const bindings = [
 describe("standalone environments and deployment safeguards", () => {
   test("root and all named environments contain no account IDs, routes, KV, cron, assets, services or secrets", () => {
     for (const environment of [config, ...(Object.values(config.env) as object[])]) {
-      for (const key of ["account_id", "routes", "kv_namespaces", "triggers", "assets", "services"])
+      for (const key of ["account_id", "kv_namespaces", "triggers", "assets", "services"])
         expect(environment).not.toHaveProperty(key)
+      expect((environment as { routes?: unknown[] }).routes ?? []).toEqual([])
       expect(environment).toMatchObject({ workers_dev: false, preview_urls: false })
     }
     for (const environment of [
@@ -41,25 +42,28 @@ describe("standalone environments and deployment safeguards", () => {
       { tag: "v1", new_sqlite_classes: ["RoomDurableObject", "RoomDirectoryDurableObject"] },
     ])
   })
-  test("only local is enabled; cloud profiles retain conservative daily quotas", () => {
+  test("only local is enabled; Production uses capacity/runtime guards while Staging keeps its exact test quotas", () => {
     expect(config.env.local.vars.MULTIPLAYER_ENABLED).toBe("true")
     expect(config.env.local.vars.LOCAL_ORIGINS).toBe("http://localhost:4173,http://127.0.0.1:4173")
     for (const env of ["staging", "production"]) {
       expect(config.env[env].vars.MULTIPLAYER_ENABLED).toBe("false")
       expect(config.env[env].vars.LOCAL_ORIGINS).toBe("")
-      expect(config.env[env].vars.ROOMS_PER_DAY).toBe("4")
     }
     expect(roomLimits(config.env.staging.vars)).toMatchObject({
+      roomsPerDay: 4,
       activeRooms: 1,
       maxPlayers: 2,
       roomLifetimeMs: 900000,
       roomGraceMs: 120000,
     })
     expect(roomLimits(config.env.production.vars)).toMatchObject({
-      activeRooms: 2,
+      activeRooms: 3,
       maxPlayers: 8,
-      roomLifetimeMs: 1800000,
-      messagesPerConnection: 30000,
+      roomLifetimeMs: 3600000,
+      messagesPerConnection: 60000,
+      roomsPerDay: 0,
+      runtimeSecondsPerDay: 7200,
+      creationIpBurst: 2,
     })
   })
   test("root and misspelled environments fail the local build guard without any deployment", () => {
@@ -73,7 +77,11 @@ describe("standalone environments and deployment safeguards", () => {
   test("unsafe or inconsistent resource limits fail closed", () => {
     for (const env of [
       { ROOMS_PER_DAY: "12" },
-      { ACTIVE_ROOMS: "3" },
+      { ACTIVE_ROOMS: "4" },
+      { ENVIRONMENT: "staging", ACTIVE_ROOMS: "3" },
+      { ENVIRONMENT: "production", ROOM_RUNTIME_PER_DAY_SEC: "0" },
+      { ENVIRONMENT: "production", CREATE_IP_BURST: "0" },
+      { ENVIRONMENT: "production", ROOM_RUNTIME_PER_DAY_SEC: "7201" },
       { ROOM_MAX_PLAYERS: "9" },
       { ROOM_GRACE_SEC: "121" },
       { ROOM_LIFETIME_SEC: "3600" },

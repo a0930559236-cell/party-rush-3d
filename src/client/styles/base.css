@@ -180,6 +180,11 @@ body {
   letter-spacing: 0.4em;
   font-weight: 700;
 }
+.field__input--code::placeholder {
+  letter-spacing: normal;
+  font-weight: 400;
+  font-size: 12px;
+}
 
 .colors {
   border: 0;
