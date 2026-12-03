@@ -25,10 +25,25 @@ export { formatTime, MissingElementError } from "./ui-template"
 /** The modes that start from the course-select screen. */
 export type CourseMode = "race" | "trial"
 
+/** What the main menu's mode cards lead to; the name screen adapts to it. */
+export type PlayerMode = "survival" | CourseMode | "online"
+
+const isTypingTarget = (target: EventTarget | null): boolean =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+
+const PLAYER_MODE_LABELS: Readonly<Record<PlayerMode, string>> = {
+  survival: "生存淘汰",
+  race: "競速闖關",
+  trial: "限時挑戰",
+  online: "線上多人",
+}
+
 export type UiHandlers = {
+  /** The title screen was clicked or a key pressed: the first user gesture (sound, music). */
+  onTitleEnter(): void
   onPlaySolo(name: string, colorIndex: number, courseId: string, mode: CourseMode): void
   onPlaySurvival(name: string, colorIndex: number): void
-  /** The 開始遊戲 button when the page was opened with a demo shortcut (?mode=…). */
+  /** The title screen's click when the page was opened with a demo shortcut (?mode=…). */
   onPlayShortcut(name: string, colorIndex: number): void
   onRivalsChange(strength: RivalStrength): void
   onRoundNext(): void
@@ -151,8 +166,11 @@ export class Ui {
   private hintTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   /** 開始遊戲 runs a demo shortcut instead of opening the mode list. */
   private shortcut = false
-  /** The template opens on the start screen. */
-  private screen: Screen | null = "start"
+  /** The template opens on the title screen. */
+  private screen: Screen | null = "title"
+  private playerMode: PlayerMode = "race"
+  /** Where 完成 on the outfit screen goes back to. */
+  private outfitReturn: "start" | "player" = "start"
   private toastTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private bannerTimer: ReturnType<typeof globalThis.setTimeout> | null = null
   private courseMode: CourseMode = "race"
@@ -177,8 +195,7 @@ export class Ui {
     this.hat = options.profile.hat
     this.pattern = options.profile.pattern
     query<HTMLInputElement>(root, "#name-input").value = options.profile.name
-    query<HTMLElement>(root, "#play-online").hidden = !options.online
-    query<HTMLElement>(root, "#room-field").hidden = !options.online
+    query<HTMLElement>(root, "#mode-online").hidden = !options.online
     query<HTMLElement>(root, "#party-settings").hidden = !options.online
     this.buildColorRow()
     this.buildChoices("#hat-row", HATS, HAT_LABELS, this.hat, (hat) => {
@@ -301,27 +318,44 @@ export class Ui {
     const name = (): string => this.playerName
     nameInput.addEventListener("change", () => this.emitProfile())
 
+    // Title screen: any click, tap or key is the gesture that lets sound start.
+    const title = query<HTMLElement>(this.root, '[data-screen="title"]')
+    title.addEventListener("click", () => this.enterFromTitle())
+    globalThis.addEventListener("keydown", (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) return
+      if (this.screen !== "title" || event.repeat || isTypingTarget(event.target)) return
+      event.preventDefault()
+      this.enterFromTitle()
+    })
+
+    // Name screen: solo modes start here (survival) or go on to the course list.
     query<HTMLButtonElement>(this.root, "#play-solo").addEventListener("click", () => {
       this.emitProfile()
-      if (this.shortcut) {
-        this.handlers.onPlayShortcut(this.playerName, this.colorIndex)
+      if (this.playerMode === "survival") {
+        this.handlers.onPlaySurvival(this.playerName, this.colorIndex)
         return
       }
-      this.show("modes")
+      this.courseMode = this.playerMode === "trial" ? "trial" : "race"
+      query<HTMLElement>(this.root, "#courses-title").textContent = COURSE_TITLES[this.courseMode]
+      this.root
+        .querySelector(".course-list")
+        ?.classList.toggle("course-list--trial", this.courseMode === "trial")
+      this.show("courses")
+    })
+    query<HTMLButtonElement>(this.root, "#player-back").addEventListener("click", () => {
+      this.emitProfile()
+      this.show("start")
+    })
+    query<HTMLButtonElement>(this.root, "#player-outfit").addEventListener("click", () => {
+      this.emitProfile()
+      this.outfitReturn = "player"
+      this.show("outfit")
     })
     for (const card of this.root.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
       card.addEventListener("click", () => {
         const mode = card.dataset.mode
-        if (mode === "survival") {
-          this.handlers.onPlaySurvival(this.playerName, this.colorIndex)
-          return
-        }
-        this.courseMode = mode === "trial" ? "trial" : "race"
-        query<HTMLElement>(this.root, "#courses-title").textContent = COURSE_TITLES[this.courseMode]
-        this.root
-          .querySelector(".course-list")
-          ?.classList.toggle("course-list--trial", this.courseMode === "trial")
-        this.show("courses")
+        if (mode === "survival" || mode === "race" || mode === "trial" || mode === "online")
+          this.openPlayer(mode)
       })
     }
     for (const option of this.root.querySelectorAll<HTMLButtonElement>("[data-rivals]")) {
@@ -331,11 +365,8 @@ export class Ui {
         this.handlers.onRivalsChange(strength)
       })
     }
-    query<HTMLButtonElement>(this.root, "#modes-back").addEventListener("click", () =>
-      this.show("start"),
-    )
     query<HTMLButtonElement>(this.root, "#courses-back").addEventListener("click", () =>
-      this.show("modes"),
+      this.show("player"),
     )
     query<HTMLButtonElement>(this.root, "#round-next").addEventListener("click", () =>
       this.handlers.onRoundNext(),
@@ -349,12 +380,13 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#open-settings").addEventListener("click", () =>
       this.show("settings"),
     )
-    query<HTMLButtonElement>(this.root, "#open-outfit").addEventListener("click", () =>
-      this.show("outfit"),
-    )
+    query<HTMLButtonElement>(this.root, "#open-outfit").addEventListener("click", () => {
+      this.outfitReturn = "start"
+      this.show("outfit")
+    })
     query<HTMLButtonElement>(this.root, "#outfit-done").addEventListener("click", () => {
       this.emitProfile()
-      this.show("start")
+      this.show(this.outfitReturn)
     })
     query<HTMLButtonElement>(this.root, "#open-records").addEventListener("click", () =>
       this.handlers.onOpenRecords(),
@@ -590,10 +622,39 @@ export class Ui {
   }
 
   /** null hides the counter. */
-  /** Turns 開始遊戲 into a demo shortcut (規劃書 9.3); null restores it. */
+  /** Turns the title screen's click into a demo shortcut (規劃書 9.3); null restores it. */
   setShortcut(label: string | null): void {
     this.shortcut = label !== null
-    query<HTMLButtonElement>(this.root, "#play-solo").textContent = label ?? "開始遊戲"
+    query<HTMLElement>(this.root, "#title-prompt").textContent =
+      label === null ? "點擊開始遊戲" : `點擊${label}`
+  }
+
+  private enterFromTitle(): void {
+    if (this.screen !== "title") return
+    if (this.shortcut) {
+      this.handlers.onPlayShortcut(this.playerName, this.colorIndex)
+      return
+    }
+    this.handlers.onTitleEnter()
+  }
+
+  /**
+   * The name screen for a mode picked on the main menu: solo modes get one
+   * button (start, or on to the course list), online gets 開房間 and the room
+   * code field.
+   */
+  openPlayer(mode: PlayerMode): void {
+    this.playerMode = mode
+    const online = mode === "online"
+    query<HTMLElement>(this.root, "#player-mode").textContent = PLAYER_MODE_LABELS[mode]
+    query<HTMLElement>(this.root, "#player-title").textContent = online
+      ? "輸入名字，開房間或加入房間"
+      : "輸入你的名字"
+    query<HTMLElement>(this.root, "#solo-actions").hidden = online
+    query<HTMLElement>(this.root, "#online-actions").hidden = !online
+    query<HTMLButtonElement>(this.root, "#play-solo").textContent =
+      mode === "survival" ? "開始比賽" : "下一步：選擇關卡"
+    this.show("player")
   }
 
   /** The projection page: the QR code is drawn the first time it opens. */

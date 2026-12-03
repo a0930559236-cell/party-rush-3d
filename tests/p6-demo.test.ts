@@ -63,7 +63,7 @@ describe("skipping tournament rounds", () => {
   test("a skipped round keeps the qualify count and the player", () => {
     const state = skipRound(startTournament({ name: "我", colorIndex: 0 }, rivals()), true)
     expect(state.roundIndex).toBe(1)
-    expect(state.alive.length).toBe(TOURNAMENT_ROUNDS[0]?.qualify)
+    expect(state.alive.length).toBe(TOURNAMENT_ROUNDS[0]?.qualify ?? -1)
     expect(state.alive.some(isPlayer)).toBe(true)
   })
 

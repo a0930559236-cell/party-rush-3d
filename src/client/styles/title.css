@@ -1,0 +1,224 @@
+/* Title screen ("點擊開始遊戲"), the main menu's mode cards, the name screen. */
+
+.screen--title {
+  place-items: center;
+  background: radial-gradient(
+    110% 80% at 50% 42%,
+    rgba(127, 168, 255, 0.35),
+    rgba(42, 36, 64, 0.72)
+  );
+  backdrop-filter: blur(5px);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.title {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+.logo--title {
+  justify-content: center;
+  font-size: clamp(64px, 13vw, 156px);
+  gap: 0.18em;
+  animation: title-drop 900ms cubic-bezier(0.2, 1.4, 0.35, 1) both;
+}
+
+.logo--title .logo__wobble,
+.logo--title .logo__rush {
+  text-shadow: 0 0.08em 0 var(--ink);
+  -webkit-text-stroke: 0.035em var(--ink);
+  paint-order: stroke fill;
+}
+
+.title__tagline {
+  margin: 0;
+  font-size: clamp(18px, 2.6vw, 26px);
+  font-weight: 800;
+  color: #ffffff;
+  opacity: 1;
+  text-shadow: 0 3px 0 rgba(42, 36, 64, 0.7);
+  animation: title-fade 600ms ease 500ms both;
+}
+
+.title__prompt {
+  margin: 14px 0 0;
+  padding: 12px 34px;
+  font-size: clamp(22px, 3.2vw, 32px);
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--sun);
+  border: 4px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 6px 0 rgba(42, 36, 64, 0.35);
+  animation:
+    title-fade 600ms ease 900ms both,
+    title-pulse 1.6s ease-in-out 1.5s infinite;
+}
+
+.title__foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(18px, var(--safe-bottom, 0px));
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: #ffffff;
+  text-shadow: 0 2px 0 rgba(42, 36, 64, 0.6);
+  opacity: 0.85;
+}
+
+@keyframes title-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-60px) scale(0.8);
+  }
+}
+
+@keyframes title-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes title-pulse {
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logo--title,
+  .title__tagline,
+  .title__prompt {
+    animation: none;
+  }
+}
+
+/* ---- main menu ---------------------------------------------------------- */
+
+.logo--small {
+  font-size: clamp(30px, 4.6vw, 42px);
+  margin-bottom: 12px;
+}
+
+.panel--menu .mode-list {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.mode-card--online {
+  background: linear-gradient(160deg, #ffe3f3, #ffa8d8);
+}
+
+.mode-card[hidden] {
+  display: none;
+}
+
+/* A friendly tip, not an alarm: the game still runs without acceleration. */
+.notice--tip {
+  border-color: var(--aqua);
+  background: #eaf8ff;
+}
+
+.notice--tip strong {
+  color: var(--ink);
+}
+
+/* ---- name screen -------------------------------------------------------- */
+
+.player-online {
+  display: grid;
+  gap: 6px;
+}
+
+.player-online[hidden] {
+  display: none;
+}
+
+/* Room code and its button side by side, under one label. */
+.player-online #room-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 0;
+}
+
+.player-online #room-field .field__label {
+  grid-column: 1 / -1;
+}
+
+.player-online #room-field .field__input {
+  min-width: 0;
+}
+
+.player-online__or {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0.7;
+}
+
+@media (max-height: 560px) {
+  .panel--menu .mode-card__rule {
+    display: none;
+  }
+  .panel--menu .mode-card {
+    padding: 10px 12px;
+  }
+  .panel--menu .mode-card__blurb {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .panel--menu .setting--rivals {
+    margin: 0;
+  }
+  .screen--start .sound {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  .screen--player .panel__title {
+    font-size: 20px;
+  }
+  .player-online__or {
+    margin-top: 2px;
+  }
+  .logo--small {
+    font-size: 28px;
+    margin-bottom: 6px;
+  }
+  .panel--menu .hint {
+    display: none;
+  }
+  .title {
+    gap: 10px;
+  }
+  .title__prompt {
+    margin-top: 6px;
+  }
+}
+
+/* Portrait phones: two mode cards per row instead of four tall ones. */
+@media (max-width: 520px) {
+  .panel--menu .mode-list {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .panel--menu .mode-card {
+    padding: 12px;
+  }
+  .panel--menu .mode-card__name {
+    font-size: 20px;
+  }
+  .panel--menu .mode-card__blurb {
+    font-size: 13px;
+  }
+  .panel--menu .mode-card__rule {
+    display: none;
+  }
+}
