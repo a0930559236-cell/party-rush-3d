@@ -1,5 +1,46 @@
 /* ---------- HUD ---------- */
 
+.finish-countdown {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  left: 50%;
+  top: max(calc(var(--party-bar-bottom, 104px) + 100px), 28%);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 24px;
+  color: #fff;
+  background: rgba(42, 36, 64, 0.68);
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  border-radius: 18px;
+  font-size: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.finish-countdown strong {
+  font-size: 64px;
+  line-height: 1;
+}
+.finish-countdown--urgent {
+  color: var(--sun);
+  border-color: var(--sun);
+  background: rgba(80, 22, 42, 0.8);
+  box-shadow: 0 0 0 3px rgba(255, 210, 94, 0.25);
+}
+@media (pointer: coarse) and (max-width: 1100px) {
+  .finish-countdown {
+    top: max(calc(var(--party-bar-bottom, 76px) + 44px), 24%);
+    padding: 6px 16px;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .finish-countdown strong {
+    font-size: clamp(36px, 10vmin, 48px);
+  }
+}
+
 .screen--hud {
   place-items: start center;
   pointer-events: none;

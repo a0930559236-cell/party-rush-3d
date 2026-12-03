@@ -316,7 +316,7 @@ export class AuthenticatedRoomSession {
           await this.schedule(now)
           return
         }
-        if (record.room.phase !== "finished" || now >= record.lease.expiresAtMs) {
+        if (!this.core.restartAllowed(now)) {
           this.proxy(socket).serializeAttachment({
             ...attached,
             controlBucket: bucket,
@@ -711,7 +711,8 @@ export class AuthenticatedRoomSession {
       now >= this.authority.expires ||
       (now >= (record?.lease.expiresAtMs ?? 0) &&
         record?.room.phase !== "racing" &&
-        !record?.graceRace)
+        !record?.graceRace &&
+        !this.core.expiryExtensionAllowed(now))
     ) {
       await this.core.shutdown(
         record?.closingReason ??

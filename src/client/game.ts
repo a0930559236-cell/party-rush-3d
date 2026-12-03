@@ -43,6 +43,7 @@ import { installDebugApi } from "./debug-api"
 import type { Shortcut } from "./demo-shortcut"
 import { parseShortcut, shortcutLabel } from "./demo-shortcut"
 import { Effects } from "./effects"
+import { FinishCountdownAudio } from "./finish-countdown"
 import { FpsMeter } from "./fps-meter"
 import { FrameLoop } from "./frame-loop"
 import { InputSource } from "./input"
@@ -151,6 +152,7 @@ export class Game {
   private readonly camera: CameraRig
   private readonly effects = new Effects()
   private readonly audio = new AudioKit()
+  private readonly finishCountdownAudio = new FinishCountdownAudio()
   private readonly input = new InputSource()
   private course: CourseDefinition = SUNRISE_SCRAMBLE
   private courseView: CourseView
@@ -1206,8 +1208,6 @@ export class Game {
     const playerHome = run?.playerFinished === true
     if (this.clock.phase === "racing" && !playerHome) this.ui.setTimer(this.clock.raceMs)
     if (this.director.currentMode === "party")
-      this.ui.setPartyFinishCountdown(this.party.context?.match, this.clock.serverNowMs)
-    if (this.director.currentMode === "party")
       this.ui.setPartyRoomTime(this.party.context?.roomExpiresAtMs, this.clock.serverNowMs)
 
     const locked = this.clock.locked
@@ -1289,7 +1289,7 @@ export class Game {
         timeMs: own?.timeMs ?? 0,
         note: final
           ? "同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。DNF 不得分。"
-          : "無人淘汰。所有玩家繼續下一關；DNF 不得分。",
+          : "第一名完賽後限 10 秒；時間到 DNF 不得分。所有玩家繼續下一關。",
         medal: null,
         listTitle: final ? "最終積分排名" : "本關排名與累積積分",
         rows: final
@@ -1429,6 +1429,15 @@ export class Game {
   }
 
   private render(dt: number, nowMs: number): void {
+    const finishView =
+      this.director.currentMode === "party"
+        ? this.ui.setPartyFinishCountdown(
+            this.party.connected ? this.party.context?.match : undefined,
+            this.clock.serverNowMs,
+          )
+        : null
+    const finishCue = this.finishCountdownAudio.update(finishView)
+    if (finishCue !== null) this.audio.play(finishCue)
     this.trackFrameRate(dt)
     this.syncPointerLock()
     this.courseView.update(this.clock.worldTimeSec, this.reducedMotion, this.tiles)

@@ -30,7 +30,7 @@ for(let roundIndex=0;roundIndex<3;roundIndex++) match=scorePartyRound({...match,
 const snapshot={code:'0482',phase:'finished',seed:1,players,phaseEndsAtMs:null};
 const authority={you:'0',maxPlayers:8,members:players.filter(p=>!p.bot).map(p=>({id:p.id,connected:true})),context:{version:3,hostId:'0',match}};
 const finish=()=>{ui.setPartyMode(true);ui.setRoom(snapshot,'甲');ui.setPartyAuthority(authority);ui.setPartyStatus('比賽結束。',true);ui.showFinish({title:'三關總結算',timeMs:50000,note:'同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。DNF 不得分。',medal:null,listTitle:'最終積分排名',rows:matchStandings(match).map(r=>({place:r.place,name:r.name,detail:r.points+' 分'}))});ui.showPartyMatch(match);};
-window.fixture={finish, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:115000},100000)},expire(){ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:115000},115000)},solo(){ui.setPartyMode(false);ui.showFinish({title:'抵達終點！',timeMs:50000,note:'',medal:null,listTitle:null,rows:[]})}};finish();
+window.fixture={finish, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},100000)},expire(){ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},110000)},solo(){ui.setPartyMode(false);ui.showFinish({title:'抵達終點！',timeMs:50000,note:'',medal:null,listTitle:null,rows:[]})}};finish();
 `,
   )
   const outfile = path.join(work, "fixture.bundle.js")
@@ -93,7 +93,7 @@ window.fixture={finish, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000
     assert(button && button.y >= 0 && button.y + button.height <= height, "Restart unreachable")
     await page.screenshot({ path: path.join(work, `final-${width}x${height}.png`) })
     await page.evaluate(() => window.fixture.race())
-    assert.match(await page.locator("#party-finish-window").innerText(), /15 秒/)
+    assert.match(await page.locator("#party-finish-window").innerText(), /10 秒/)
     const bar = await page.locator("#party-bar").boundingBox(),
       hud = await page.locator(".hud").boundingBox()
     assert(bar && hud && bar.y + bar.height <= hud.y, "Status overlaps race HUD")

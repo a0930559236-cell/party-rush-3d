@@ -29,6 +29,7 @@ function fixture(source, baseline) {
 import {Ui} from ${JSON.stringify(path.join(source, "client/ui.ts"))};
 import {loadProfile,loadSettings} from ${JSON.stringify(path.join(source, "client/storage.ts"))};
 import {newPartyMatch} from ${JSON.stringify(path.join(source, "shared/party-match.ts"))};
+import {AudioKit} from ${JSON.stringify(path.join(source, "client/audio.ts"))};
 ${baseline ? "" : `import {createSceneKit} from ${JSON.stringify(path.join(source, "client/scene-kit.ts"))};import {bindViewport} from ${JSON.stringify(path.join(source, "client/viewport.ts"))};import {InputSource} from ${JSON.stringify(path.join(source, "client/input.ts"))};import {TouchControls} from ${JSON.stringify(path.join(source, "client/touch-controls.ts"))};`}
 const root=document.getElementById('app');let pauses=0;
 const ui=new Ui(root,new Proxy({}, {get:()=>()=>{}}),{online:true,profile:loadProfile(null),settings:loadSettings(null),courses:[]});
@@ -39,7 +40,8 @@ const authority={you:'0',maxPlayers:8,members:players.slice(0,2).map(p=>({id:p.i
 ${baseline ? `root.classList.add('touch-mode');ui.touchLayer.hidden=false;let resizes=0;const kit=null,input=null,dispose=()=>{};` : `const kit=createSceneKit(ui.canvas,false);kit.setReflections(false);kit.setPixelRatioCap(1);let resizes=0;const dispose=bindViewport(root,()=>{kit.resize();kit.render();resizes++;});const input=new InputSource();const touch=new TouchControls(root,ui.touchLayer,input,{onPause:()=>pauses++,onTap:()=>{}});`}
 function racing(){ui.setPartyMode(true);ui.setRoom(snapshot,'Player 0');ui.setPartyAuthority(authority);ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已連線',true);ui.show('hud');document.getElementById('timer').textContent='00:50.000';document.getElementById('place').textContent='2 / 8';}
 function box(selector){const r=root.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};}
-window.fixture={racing,deadline(on){ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown(on?{...match,finishDeadlineMs:115000}:undefined,100000);},lobby(){ui.setRoom({...snapshot,phase:'lobby'},'Player 0');ui.show('lobby');},solo(){ui.setPartyMode(false);ui.show('hud');},newCode(){ui.setRoom({...snapshot,code:'0000',phase:'lobby'},'Player 0');},dispose,sample(){return input?.sample(0,false)},orbit(){return input?.takeOrbitDelta()},respawn(){return input?.consumeRespawn()},metrics(){return {root:box('#stage'),canvasWidth:ui.canvas.width,canvasHeight:ui.canvas.height,cameraAspect:kit?.camera.aspect,resizes,pauses,bar:box('#party-bar'),hud:box('.hud'),timer:box('#timer'),pause:box('#touch-pause'),jump:box('#touch-jump'),dive:box('#touch-dive'),respawn:box('#touch-respawn'),scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight};}};racing();
+window.audioGesture=()=>{const Native=window.AudioContext;let context;window.AudioContext=class extends Native{constructor(){super();context=this}};const button=document.createElement('button');button.textContent='Audio test';button.style.cssText='position:fixed;top:0;left:0;z-index:9999';button.onclick=()=>{const audio=new AudioKit();audio.unlock();audio.play('deadline-start');window.audioGestureState=context.state;window.AudioContext=Native;button.remove();setTimeout(()=>audio.dispose(),400)};document.body.append(button)};
+window.fixture={racing,deadline(on){ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown(on?{...match,finishDeadlineMs:110000}:undefined,100000);},roomTime(ms){ui.setPartyRoomTime(100000+ms,100000)},countdown(now){ui.setPartyFinishCountdown({...match,finishDeadlineMs:110000},now)},lobby(){ui.setRoom({...snapshot,phase:'lobby'},'Player 0');ui.show('lobby');},solo(){ui.setPartyMode(false);ui.show('hud');},newCode(){ui.setRoom({...snapshot,code:'0000',phase:'lobby'},'Player 0');},dispose,sample(){return input?.sample(0,false)},orbit(){return input?.takeOrbitDelta()},respawn(){return input?.consumeRespawn()},async sound(cue,muted=false){const Native=window.AudioContext;let context;window.AudioContext=class extends OfflineAudioContext{constructor(){super(1,44100,44100);context=this}};try{const audio=new AudioKit();audio.setMuted(muted);audio.unlock();audio.play(cue);const buffer=await context.startRendering(),data=buffer.getChannelData(0);let power=0,peak=0,crossings=0,last=0;for(let i=0;i<data.length;i++){const value=data[i];power+=value*value;peak=Math.max(peak,Math.abs(value));if(Math.abs(value)>0.0001){last=i;if(i>0&&data[i-1]<0&&value>=0)crossings++}}return {rms:Math.sqrt(power/data.length),peak,crossings,duration:last/44100}}finally{window.AudioContext=Native}},metrics(){return {root:box('#stage'),canvasWidth:ui.canvas.width,canvasHeight:ui.canvas.height,cameraAspect:kit?.camera.aspect,resizes,pauses,bar:box('#party-bar'),hud:box('.hud'),timer:box('#timer'),pause:box('#touch-pause'),jump:box('#touch-jump'),dive:box('#touch-dive'),respawn:box('#touch-respawn'),scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight};}};racing();
 `
 }
 async function bundle(source, baseline) {
@@ -199,12 +201,74 @@ async function main() {
     if (!scenario.desktop)
       assert.equal(countdown.bar.height, metrics.bar.height, "Deadline grew the mobile HUD")
     assert(await page.locator("#party-finish-window").isVisible())
-    assert.match(await page.locator("#party-finish-window").innerText(), /15 秒/)
+    assert.match(await page.locator("#party-finish-window").innerText(), /10 秒/)
+    const center = page.locator("#party-finish-countdown")
+    assert(await center.isVisible())
+    assert.equal(await page.locator("#party-finish-seconds").innerText(), "10")
+    const centerBox = await center.boundingBox()
+    assert(
+      centerBox.y >= countdown.hud.bottom,
+      JSON.stringify({ scenario: scenario.name, centerBox, hud: countdown.hud }),
+    )
+    assert(centerBox.y + centerBox.height <= scenario.visible - (scenario.bottom ?? 0))
+    assert(
+      !overlaps(
+        {
+          ...centerBox,
+          right: centerBox.x + centerBox.width,
+          bottom: centerBox.y + centerBox.height,
+        },
+        metrics.jump,
+      ),
+    )
+    assert.equal(await center.evaluate((el) => getComputedStyle(el).pointerEvents), "none")
+    await page.evaluate(() => window.fixture.countdown(107000))
+    assert.equal(await page.locator("#party-finish-seconds").innerText(), "3")
+    assert((await center.getAttribute("class")).includes("finish-countdown--urgent"))
     if (!scenario.desktop) assert(await page.locator(".party-round__compact").isVisible())
     await page.screenshot({
       path: path.join(work, `${scenario.name}.png`),
       clip: { x: 0, y: 0, width: scenario.width, height: scenario.visible },
     })
+    await page.evaluate(() => window.fixture.countdown(110000))
+    assert.equal(await center.isVisible(), false)
+    await page.evaluate(() => window.fixture.roomTime(300000))
+    assert((await page.locator("#party-time-short").textContent()).includes("即將到期"))
+    await page.evaluate(() => window.fixture.roomTime(300001))
+    assert(!(await page.locator("#party-time-short").textContent()).includes("即將到期"))
+    await page.evaluate(() => window.fixture.roomTime(3600000))
+    await page.evaluate(() => window.fixture.deadline(true))
+    if (scenario.desktop) {
+      const sounds = {}
+      for (const cue of ["deadline-start", "deadline-tick", "deadline-urgent", "deadline-end"]) {
+        const sound = await page.evaluate((c) => window.fixture.sound(c), cue)
+        assert(
+          sound.rms > 0.001 && sound.peak < 1 && sound.duration < 0.5,
+          `Invalid ${cue} waveform`,
+        )
+        sounds[cue] = sound
+      }
+      assert(sounds["deadline-urgent"].rms > sounds["deadline-tick"].rms)
+      assert(
+        sounds["deadline-urgent"].crossings / sounds["deadline-urgent"].duration >
+          sounds["deadline-tick"].crossings / sounds["deadline-tick"].duration,
+      )
+      assert.equal(
+        (await page.evaluate(() => window.fixture.sound("deadline-urgent", true))).rms,
+        0,
+      )
+      fs.writeFileSync(
+        path.join(work, "audio-results.json"),
+        JSON.stringify(
+          { realWebAudioOfflineRender: true, realDeviceAudibility: false, muted: true, sounds },
+          null,
+          2,
+        ),
+      )
+      await page.evaluate(() => window.audioGesture())
+      await page.getByRole("button", { name: "Audio test", exact: true }).click()
+      assert.equal(await page.evaluate(() => window.audioGestureState), "running")
+    }
     await page.evaluate(() => window.fixture.lobby())
     await page.locator("#ready-btn").scrollIntoViewIfNeeded()
     const ready = await page.locator("#ready-btn").boundingBox()

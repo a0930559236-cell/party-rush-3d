@@ -100,6 +100,7 @@ export type RoomRecord = {
   readonly idleAtMs: number
   readonly control?: ServiceControl
   readonly graceRace?: boolean
+  readonly finalDisplayUntilMs?: number | undefined
   readonly closingReason?: string
   readonly cleanupAttempts?: number
   readonly runtimeUntilMs?: number
@@ -393,7 +394,7 @@ export class RoomSession {
     if (
       this.record === null ||
       this.room === null ||
-      nowMs + NET.countdownSec * 1000 >= this.record.lease.expiresAtMs ||
+      nowMs + NET.countdownSec * 1000 >= this.startCutoffMs() ||
       !(await this.canStart(nowMs))
     )
       return false
@@ -479,18 +480,49 @@ export class RoomSession {
       return this.record.budgetStopReason ?? "runtime_budget_exhausted"
     const match = this.record?.match
     // Reserve enough wall time for all three maximum-length rounds, two idle
-    // intermissions and the original ceremony before the immutable lease expires.
+    // intermissions and the original ceremony within the immutable hard deadline.
     const seriesMs =
       3 * (PARTY_ROUND_MS + PARTY_FINISH_WINDOW_MS + NET.countdownSec * 1000) +
       2 * this.limits.idleMs +
-      10000
+      30000
     return this.limits.production &&
       match?.roundIndex === 0 &&
       match.rounds.length === 0 &&
       this.record !== null &&
-      nowMs + seriesMs >= this.record.lease.expiresAtMs
+      (nowMs >= this.record.lease.expiresAtMs || nowMs + seriesMs >= hardExpiry(this.record.lease))
       ? "room_expiring"
       : null
+  }
+
+  /** Only the already locked series can continue past soft expiry; never a fresh replay. */
+  expiryExtensionAllowed(nowMs: number): boolean {
+    const record = this.record,
+      match = record?.match
+    return (
+      this.limits.production &&
+      record !== null &&
+      nowMs < hardExpiry(record.lease) &&
+      ((match !== undefined && match.entrants.length > 0 && match.rounds.length < 3) ||
+        (record.finalDisplayUntilMs !== undefined && nowMs < record.finalDisplayUntilMs))
+    )
+  }
+
+  private startCutoffMs(): number {
+    if (this.record === null) return 0
+    return this.limits.production &&
+      (this.record.match?.roundIndex ?? 0) > 0 &&
+      (this.record.match?.entrants.length ?? 0) > 0
+      ? hardExpiry(this.record.lease)
+      : this.record.lease.expiresAtMs
+  }
+
+  restartAllowed(nowMs: number): boolean {
+    return (
+      this.room?.phase === "finished" &&
+      this.record !== null &&
+      (nowMs < this.record.lease.expiresAtMs ||
+        (this.expiryExtensionAllowed(nowMs) && (this.record.match?.rounds.length ?? 3) < 3))
+    )
   }
 
   private async ensureRuntime(
@@ -640,7 +672,7 @@ export class RoomSession {
       if (this.room.phase !== "lobby") return
       if (this.room.players.find((p) => p.id === attached.playerId)?.ready === decoded.ready) return
       if (decoded.ready) {
-        if (nowMs + NET.countdownSec * 1000 >= this.record.lease.expiresAtMs) {
+        if (nowMs + NET.countdownSec * 1000 >= this.startCutoffMs()) {
           socket.send(
             encodeServerMessage({
               type: "error",
@@ -664,7 +696,11 @@ export class RoomSession {
       }
     }
     if (this.room === null || this.record === null) return
-    if (decoded.type === "restart" && nowMs >= this.record.lease.expiresAtMs) {
+    if (
+      decoded.type === "restart" &&
+      nowMs >= this.record.lease.expiresAtMs &&
+      !this.restartAllowed(nowMs)
+    ) {
       await this.expire("room_expired", nowMs)
       return
     }
@@ -726,6 +762,7 @@ export class RoomSession {
         this.record = {
           ...this.record,
           match: newPartyMatch(match.settings),
+          finalDisplayUntilMs: undefined,
           bots: undefined,
           results: [],
         }
@@ -1005,6 +1042,8 @@ export class RoomSession {
     if (this.record === null || this.room === null) return
     const grace = this.record.graceRace && nowMs >= this.record.lease.expiresAtMs
     const deadlines = [grace ? hardExpiry(this.record.lease) : this.record.lease.expiresAtMs]
+    if (this.limits.production && this.record.finalDisplayUntilMs !== undefined)
+      deadlines.push(Math.max(this.record.lease.expiresAtMs, this.record.finalDisplayUntilMs))
     if (this.record.budgetStopAtMs !== undefined) deadlines.push(this.record.budgetStopAtMs)
     else if (this.limits.runtimeSecondsPerDay > 0 && this.room.players.some((p) => !p.bot))
       deadlines.push(this.record.runtimeUntilMs ?? nowMs + 60000)
@@ -1046,6 +1085,17 @@ export class RoomSession {
         nowMs,
       )
       return true
+    }
+    if (this.limits.production && nowMs >= this.record.lease.expiresAtMs) {
+      if (!this.expiryExtensionAllowed(nowMs)) {
+        await this.expire("room_expired", nowMs)
+        return true
+      }
+      if (!this.record.graceRace) {
+        this.record = { ...this.record, graceRace: true }
+        await this.persist()
+      }
+      return false
     }
     if (nowMs >= this.record.lease.expiresAtMs && this.room.phase === "racing") {
       if (!this.record.graceRace) {
@@ -1216,7 +1266,16 @@ export class RoomSession {
               idleAtMs: Math.min(this.record.lease.expiresAtMs, this.nowMs + this.limits.idleMs),
               ...(this.record.match === undefined
                 ? {}
-                : { match: scorePartyRound(this.record.match, results) }),
+                : {
+                    match: scorePartyRound(this.record.match, results),
+                    ...(this.limits.production && this.record.match.roundIndex === 2
+                      ? {
+                          finalDisplayUntilMs:
+                            this.record.finalDisplayUntilMs ??
+                            Math.min(hardExpiry(this.record.lease), this.nowMs + 30000),
+                        }
+                      : {}),
+                  }),
             }
             await this.persist()
             for (const peer of this.activeSockets())

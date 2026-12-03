@@ -48,7 +48,7 @@ export const leaseSchema = z.object({
   token: z.string().min(1),
   createdAtMs: z.number(),
   expiresAtMs: z.number(),
-  graceMs: z.number().int().min(0).max(120000).default(0),
+  graceMs: z.number().int().min(0).max(600000).default(0),
   control: controlSchema.default(INITIAL_CONTROL),
   owner: roomOwnerSchema.optional(),
   matchSettings: matchSettingsSchema.optional(),

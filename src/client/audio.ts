@@ -29,6 +29,10 @@ const CUES = [
   "click",
   "countdown",
   "go",
+  "deadline-start",
+  "deadline-tick",
+  "deadline-urgent",
+  "deadline-end",
 ] as const
 export type Cue = (typeof CUES)[number]
 
@@ -128,6 +132,18 @@ export class AudioKit {
         break
       case "go":
         this.arpeggio(now, [659.25, 987.77], 0.12, 0.34)
+        break
+      case "deadline-start":
+        this.arpeggio(now, [659.25, 880], 0.07, 0.22)
+        break
+      case "deadline-tick":
+        this.blip(now, 660, 660, 0.07, "sine", 0.2)
+        break
+      case "deadline-urgent":
+        this.blip(now, 990, 990, 0.11, "triangle", 0.3)
+        break
+      case "deadline-end":
+        this.blip(now, 440, 220, 0.16, "triangle", 0.2)
         break
       default:
         return

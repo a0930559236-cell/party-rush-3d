@@ -119,9 +119,8 @@ export function roomLimits(env: LimitEnv = {}): RoomLimits {
   const limits = {
     ...SERVER_LIMITS,
     production,
-    roomLifetimeMs:
-      read("ROOM_LIFETIME_SEC", production ? 3600 : 900, 60, production ? 3600 : 1800) * 1000,
-    roomGraceMs: read("ROOM_GRACE_SEC", 120, 0, 120) * 1000,
+    roomLifetimeMs: read("ROOM_LIFETIME_SEC", production ? 1800 : 900, 60, 1800) * 1000,
+    roomGraceMs: read("ROOM_GRACE_SEC", production ? 600 : 120, 0, production ? 600 : 120) * 1000,
     roomsPerDay: read(
       "ROOMS_PER_DAY",
       production ? 0 : 4,

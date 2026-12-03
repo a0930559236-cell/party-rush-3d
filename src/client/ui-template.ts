@@ -250,6 +250,9 @@ export const TEMPLATE = /* html */ `
   <div class="controls-hint" id="controls-hint"><kbd>WASD</kbd> 移動 <kbd>滑鼠</kbd> 轉視角 <kbd>空白鍵</kbd> 跳躍 <kbd>Shift</kbd> 飛撲 <kbd>R</kbd> 回檢查點 <kbd>Esc</kbd> 暫停</div>
   <div class="lock-hint" id="lock-hint" hidden>點一下畫面，用滑鼠轉視角</div>
   <div class="countdown" id="countdown" hidden></div>
+  <div class="finish-countdown" id="party-finish-countdown" role="timer" aria-live="off" hidden>
+    <span>剩餘</span><strong id="party-finish-seconds">10</strong><span>秒</span>
+  </div>
   <div class="touch" id="touch" hidden>
     <div class="touch__stick" id="touch-stick" hidden><div class="touch__knob" id="touch-knob"></div></div>
     <p class="touch__help">左邊拖曳移動・右邊拖曳轉視角</p>

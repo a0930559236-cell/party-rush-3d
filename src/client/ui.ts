@@ -12,6 +12,7 @@ import type { RivalStrength } from "../shared/npc"
 import { RIVAL_STRENGTHS } from "../shared/npc"
 import { type MatchSettings, matchStandings, type PartyMatch } from "../shared/party-match"
 import type { RoomPhase, RoomSnapshot } from "../shared/room"
+import { type FinishCountdownView, finishCountdownView } from "./finish-countdown"
 import { OutfitPreview } from "./outfit-preview"
 import type { PartyAuthority } from "./party-link"
 import { displayUrl, qrSvg, shareUrl } from "./share-screen"
@@ -756,6 +757,7 @@ export class Ui {
     this.root.dataset.party = String(enabled)
     if (!enabled) this.showPartyMatch(undefined)
     if (!enabled) {
+      this.setPartyFinishCountdown(undefined, 0)
       this.authority = null
       this.roomSnapshot = null
       query<HTMLElement>(this.root, "#party-bar").hidden = true
@@ -897,26 +899,39 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#restart-btn").textContent = final ? "再玩三關" : "下一關"
   }
 
-  setPartyFinishCountdown(match: PartyMatch | undefined, serverNowMs: number): void {
+  setPartyFinishCountdown(match: PartyMatch | undefined, serverNowMs: number): FinishCountdownView {
     const label = query<HTMLElement>(this.root, "#party-finish-window")
-    const deadline = match?.finishDeadlineMs
-    label.hidden = deadline == null || match === undefined || match.rounds.length > match.roundIndex
+    const center = query<HTMLElement>(this.root, "#party-finish-countdown")
+    const view = this.partyMode ? finishCountdownView(match, serverNowMs) : null
+    label.hidden = view === null
+    center.hidden = view === null || view.remaining === 0
     this.root.dataset.partyDeadline = String(!label.hidden)
-    if (label.hidden || deadline == null) return
-    const remaining = Math.max(0, Math.ceil((deadline - serverNowMs) / 1000))
+    if (view === null) return null
+    const remaining = view.remaining
+    center.classList.toggle("finish-countdown--urgent", remaining <= 3)
+    const number = query<HTMLElement>(center, "#party-finish-seconds")
+    if (number.textContent !== String(remaining)) number.textContent = String(remaining)
     const text = remaining > 0 ? `第一名已完賽！剩餘 ${remaining} 秒` : "時間到，等待伺服器結算…"
     if (label.textContent !== text) label.textContent = text
+    return view
   }
 
   setPartyRoomTime(expiresAtMs: number | undefined, serverNowMs: number): void {
     if (expiresAtMs === undefined || !this.partyMode) return
     const minutes = Math.max(0, Math.ceil((expiresAtMs - serverNowMs) / 60000))
     const label = query<HTMLElement>(this.root, "#party-round-detail")
-    const text = `${this.partyLabel} · 房間剩餘 ${minutes} 分${minutes <= 3 ? "，即將關閉" : ""}`
+    const notice =
+      minutes === 0
+        ? "期限已到，本輪完成後關閉，無法再玩新一輪"
+        : minutes <= 5
+          ? "，即將到期，無法再玩新一輪"
+          : ""
+    const text = `${this.partyLabel} · 房間剩餘 ${minutes} 分${notice}`
     if (label.textContent !== text) label.textContent = text
     const short = query<HTMLElement>(this.root, "#party-time-short")
-    short.textContent = `剩 ${minutes} 分`
-    short.title = `房間剩餘 ${minutes} 分${minutes <= 3 ? "，即將關閉" : ""}`
+    short.textContent =
+      minutes === 0 ? "期限已到" : `剩 ${minutes} 分${minutes <= 5 ? "，即將到期" : ""}`
+    short.title = `房間剩餘 ${minutes} 分${notice}`
   }
 
   showRound(view: RoundView): void {

@@ -30,10 +30,10 @@ test("first finisher broadcasts one server deadline; exact boundary is DNF, befo
   if (!a || !b) throw new Error("Missing peers")
   await f.finish(f.host, TEST_NOW + 5000)
   const deadline = a.last("roster").match?.finishDeadlineMs
-  expect(deadline).toBe(TEST_NOW + 20000)
+  expect(deadline).toBe(TEST_NOW + 15000)
   expect(b.last("roster").match?.finishDeadlineMs).toBe(deadline)
-  await f.finish(a, TEST_NOW + 19999)
-  await f.finish(b, TEST_NOW + 20000)
+  await f.finish(a, TEST_NOW + 14999)
+  await f.finish(b, TEST_NOW + 15000)
   const results = f.host.last("results")
   expect(results.results.map((r) => [r.place, r.timeMs === null])).toEqual([
     [1, false],
@@ -42,7 +42,7 @@ test("first finisher broadcasts one server deadline; exact boundary is DNF, befo
   ])
   if (!results.match) throw new Error("Missing series state")
   expect(matchStandings(results.match).map((r) => r.points)).toEqual([3, 2, 0])
-  await f.command(f.host, { type: "restart" }, TEST_NOW + 21000)
+  await f.command(f.host, { type: "restart" }, TEST_NOW + 16000)
   expect(f.host.last("phase").match?.finishDeadlineMs).toBeNull()
   expect(f.host.last("phase").match?.roundIndex).toBe(1)
 })
@@ -55,9 +55,9 @@ test("winner disconnect and Hibernation preserve deadline; alarm closes remainin
   await f.session.leave(f.host, TEST_NOW + 6001)
   f.host.close()
   const session = await f.recoverNow()
-  await session.alarm(TEST_NOW + 21000)
+  await session.alarm(TEST_NOW + 16000)
   const result = guest.last("results")
-  expect(result.match?.finishDeadlineMs).toBe(TEST_NOW + 21000)
+  expect(result.match?.finishDeadlineMs).toBe(TEST_NOW + 16000)
   expect(String(result.results[0]?.id)).toBe(f.host.last("session").you)
   expect(result.results.filter((r) => r.timeMs === null).every((r) => r.place === 0)).toBe(true)
   expect((await f.storage.get<RoomRecord>("room"))?.room.phase).toBe("finished")
@@ -78,7 +78,7 @@ test("same server timestamp orders finishes by serialized arrival rather than in
   ])
 })
 
-test("a late first finisher still receives the full 15 seconds rather than the no-finisher safety cap", async () => {
+test("a late first finisher still receives the full 10 seconds rather than the no-finisher safety cap", async () => {
   const f = await race(2),
     guest = f.peers[1]
   if (!guest) throw new Error("Missing guest")
@@ -90,9 +90,9 @@ test("a late first finisher still receives the full 15 seconds rather than the n
         TEST_NOW + elapsed,
       )
   await f.finish(f.host, TEST_NOW + 182000)
-  expect(guest.last("roster").match?.finishDeadlineMs).toBe(TEST_NOW + 197000)
+  expect(guest.last("roster").match?.finishDeadlineMs).toBe(TEST_NOW + 192000)
   await f.session.alarm(TEST_NOW + 183000)
   expect((await f.storage.get<RoomRecord>("room"))?.room.phase).toBe("racing")
-  await f.finish(guest, TEST_NOW + 196999)
+  await f.finish(guest, TEST_NOW + 191999)
   expect(f.host.last("results").results.every((r) => r.timeMs !== null)).toBe(true)
 })

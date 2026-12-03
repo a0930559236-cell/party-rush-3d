@@ -154,7 +154,7 @@ test("server-owned AI really move, finish and score; survive Hibernation without
   }
   expect(firstAt).toBeGreaterThan(0)
   const first = await f.storage.get<RoomRecord>("room")
-  expect(first?.match?.finishDeadlineMs).toBe(TEST_NOW + firstAt + 15000)
+  expect(first?.match?.finishDeadlineMs).toBe(TEST_NOW + firstAt + 10000)
   await f.recover()
   await f.session.alarm(TEST_NOW + firstAt + 50)
   expect((await f.storage.get<RoomRecord>("room"))?.match?.finishDeadlineMs).toBe(
@@ -162,7 +162,7 @@ test("server-owned AI really move, finish and score; survive Hibernation without
   )
   await f.finish(host, TEST_NOW + firstAt + 100)
   await f.finish(guest, TEST_NOW + firstAt + 200)
-  for (let elapsed = firstAt + 1000; elapsed <= firstAt + 15000; elapsed += 1000) {
+  for (let elapsed = firstAt + 1000; elapsed <= firstAt + 10000; elapsed += 1000) {
     await f.session.alarm(TEST_NOW + elapsed)
     if ((await f.storage.get<RoomRecord>("room"))?.room.phase === "finished") break
   }

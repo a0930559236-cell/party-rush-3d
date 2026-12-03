@@ -5,7 +5,7 @@ import type { RaceResult } from "./room-types"
 export const PARTY_COURSES = ["sunrise-scramble", "frost-peaks", "neon-city"] as const
 export type PartyCourse = (typeof PARTY_COURSES)[number]
 export const PARTY_ROUND_MS = 180_000
-export const PARTY_FINISH_WINDOW_MS = 15_000
+export const PARTY_FINISH_WINDOW_MS = 10_000
 export const matchSettingsSchema = z
   .object({
     fillBots: z.boolean(),

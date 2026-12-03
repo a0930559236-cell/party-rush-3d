@@ -38,6 +38,7 @@ export async function authenticatedFixture(
   graceMs = 0,
   lifetimeMs = TEST_LEASE.expiresAtMs - TEST_NOW,
   matchSettings?: MatchSettings,
+  environment: "local" | "production" = "local",
 ) {
   const storage = new MemoryStorage(),
     sockets: PartySocket[] = [],
@@ -46,7 +47,7 @@ export async function authenticatedFixture(
     instance = crypto.randomUUID()
   const owner = await bindRoomOwner(
     await hostProof(hostCredential),
-    "local",
+    environment,
     instance,
     TEST_NOW + lifetimeMs,
   )
@@ -69,9 +70,15 @@ export async function authenticatedFixture(
       releases.push(room)
     },
     readControl: async () => control,
+    // Test-only per-minute grant. Directory's real accounting has separate coverage.
+    chargeRuntime: async (_lease: RoomLease, now: number) => ({
+      allowed: true,
+      untilMs: now + 60000,
+      resetsAtMs: now + 86400000,
+    }),
   }
-  const limits = roomLimits({ ROOM_MAX_PLAYERS: String(maxPlayers) })
-  let session = new AuthenticatedRoomSession(ports, "local", limits)
+  const limits = roomLimits({ ROOM_MAX_PLAYERS: String(maxPlayers), ENVIRONMENT: environment })
+  let session = new AuthenticatedRoomSession(ports, environment, limits)
   await session.initialize(lease, 123, TEST_NOW)
   async function connect(now = TEST_NOW) {
     const socket = new PartySocket()
@@ -102,7 +109,7 @@ export async function authenticatedFixture(
       JSON.stringify({
         version: 3,
         roomInstanceId: instance,
-        environment: "local",
+        environment,
         raceId: frame.raceId,
         hostVersion: frame.hostVersion,
         seq: a.seq + 1,
@@ -164,8 +171,8 @@ export async function authenticatedFixture(
     get session() {
       return session
     },
-    async recover(environment = "local") {
-      session = new AuthenticatedRoomSession(ports, environment, limits)
+    async recover(recoveryEnvironment = environment as string) {
+      session = new AuthenticatedRoomSession(ports, recoveryEnvironment, limits)
       await session.load()
     },
     setControl(value: typeof control) {
