@@ -1,8 +1,25 @@
 # Production 正式發布驗收
 
-記錄日期：2026-12-03（台灣時間）。程式版本 `41c62b764350de809f577a9e92a58cde2f07df96`，分支 multiplayer。此公開紀錄不含管理密鑰、私有工具、帳號識別碼或特定回滾操作材料。
+更新記錄日期：2026-12-03（台灣時間）。目前正式前端為 `95c98bdda55f4b90b4df0569f94eba0be5347959`；後端沿用原發布程式 `41c62b764350de809f577a9e92a58cde2f07df96`，協定 v3 不變。此公開紀錄不含管理密鑰、私有工具、帳號識別碼或特定回滾操作材料。
 
-## 真人功能驗收：8／8 PASS
+## 新版電腦驗收：10／10 PASS
+
+使用者明確回報新版正式網站的**電腦版 10／10 項功能測試通過**。本次未逐項提供十項名稱，因此只記錄彙總結果，不補造逐項清單，也不把十項套用到 iPhone。
+
+## 新版真實 iPhone 驗收：以下四項 PASS
+
+| 項目 | 使用者實際確認 | 結果 |
+|---|---|---|
+| 1 | 標題畫面後背景音樂正常播放 | PASS（真實 iPhone，使用者回報） |
+| 2 | 音樂與音效可獨立調整 | PASS（真實 iPhone，使用者回報） |
+| 3 | 切換其他 App 再返回，音樂正常恢復 | PASS（真實 iPhone，使用者回報） |
+| 4 | QR Code 加入多人房間、三關倒數與提示音正常 | PASS（真實 iPhone，使用者回報） |
+
+電腦 10／10 與 iPhone 上述四項為**兩組獨立結果**，不是 iPhone 10／10，也不合併成跨裝置十四項完整清單。證據來源是本次對話中的使用者實測回報；未另行取得裝置／瀏覽器版本、網路拓樸或錄影，不推定跨不同對外網路已通過。本次文件更新沒有重做真人測試或重新部署。
+
+## 先前版本真人功能驗收：8／8 PASS（歷史）
+
+以下為原發布程式 `41c62b7` 的既有電腦＋iPhone 回報，保留原證據及版本歸屬，不把這八項視為新版新增的逐項測試。
 
 **證據來源是使用者在對話中明確回報的電腦及真實 iPhone 操作，不是 Codex 親自觀察或瀏覽器模擬。** 未提供逐項錄影／截圖、操作時間或網路拓樸，不補造證據。
 
@@ -34,30 +51,37 @@
 | 項目 | 實際值 |
 |---|---|
 | 遊戲 | https://party-rush-3d.pages.dev |
+| 正式前端程式 | `95c98bdda55f4b90b4df0569f94eba0be5347959`（標題、選單、背景音樂與獨立音量） |
+| 正式後端程式 | `41c62b764350de809f577a9e92a58cde2f07df96`（Pages-only 更新未變更後端） |
 | Worker | `party-rush-3d-multiplayer-production` |
 | HTTPS | https://party-rush-3d-multiplayer-production.jerrychang48730887.workers.dev |
 | WSS | 同 Worker 主機的 `wss://…/ws/{四位數房號}` |
 | 協定 | v3 |
 | Worker Version | `603a01c4-1971-4b65-b039-dcf42a7807d4` |
 | Worker Deployment | `db084c79-9871-4eda-98bd-58cf12c753a6` |
-| Pages Deployment | `e6a15c3b-f40c-4156-9c64-1424533b4498` |
+| Pages Deployment | `c217982d-1f6a-4edb-a449-3b3e3c3d9566` |
 
 Pages 為獨立 Direct Upload，未覆蓋隊友 GitHub Pages。遊玩應用正式 hostname，部署雜湊網址不在 Turnstile 允許範圍。
 
+舊前端 Deployment `e6a15c3b-f40c-4156-9c64-1424533b4498` 為此次更新前的版本；保存舊資產不表示執行過回滾。本次新文件 Commit 只更新紀錄，不能記成另一個已部署的遊戲版本。
+
 ## 發布後唯讀證據
 
-- 已核對首頁／JS／CSS／字型 HTTP 200、雜湊一致、Worker 程式與核准 dry-run 一致；前後端相容 v3。
+- 以下整理既有發布檢查紀錄；本次文件工作未新增雲端操作。
+- Pages-only 正式更新僅執行一次；七個公開資產（HTML、JS、CSS、兩個字型及兩首 MP3）HTTP 200、雜湊符合候選版本，原 `_headers` 保留。桌面及手機尺寸模擬沒有遊戲頁面錯誤。
+- 已核對原 Worker 版本、設定、Secret／SQLite Binding、Origin、Turnstile 及 v3 未變；本次 Pages 更新沒有重啟 Worker、修改管理鎖或關閉玩家房間。
 - 正式 `/api/config` 為 200，公開功能啟用；精確 Origin、Turnstile widget／Site Key／action 與原設定一致。Secret 只核對 Binding 名稱，不讀值。
-- 使用者遮蔽終端的恢復回執 HTTP 200，allowCreate／allowStart=true、terminateEpoch=0、pending 空。驗收時實際開房／開賽成功，正常運作不需每日 Resume。
+- 先前使用者遮蔽終端的恢復回執 HTTP 200，allowCreate／allowStart=true、terminateEpoch=0、pending 空。這是歷史回執，不是即時管理狀態；Pages-only 更新不需要另做 Resume，正常運作也不需每日 Resume。
 - 沒有管理 Secret 的自動檢查不能重新查私有即時狀態；不把恢復時 0 房當成遊玩後即時活躍數。
 - Production 五房、八角色、每日 7,200 等效秒，沒有 Staging 每日四房限制；Turnstile、限流、回收、期限及管理保護未更動。
 - Staging 保持停用：workers.dev／Preview 關閉、Routes／Domains 0、三旗標 false，公開 API 為 404；保留原 Secret、SQLite 與配額。
 - 使用者先前明確確認 Workers Free；訂閱 API 權限不足，無法獨立重新讀取方案名稱。本次未變更帳務或升級。聚合用量與剩餘風險見 [容量文件](正式版容量與驗收.md)。
+- 發布時 MP3 分段下載探測回傳完整 HTTP 200，而非 206；這項技術觀察保留。本次真實 iPhone 四項回報已證實播放、獨立調整、App 返回及提示音正常，並不代表另行驗證了 HTTP 206 或完整曲目循環。
 
 ## 回復與資料保護
 
 維護者已在公開 Git 以外保存更新前成對前端／後端資產、雜湊、停用基準及回退流程。公開文件只記錄原則，不列私有管理工具、停用版本 ID 或可直接操作現有 Production 的指令。
 
-新版寬限資料可能不相容舊程式。回退前必須暫停新開房、讓玩家安全結束、確認房間及待處理通知清空、驗證資料相容，再成對回復；Worker 回滾不回復 DO 資料。不能清配額或刪資料來通過驗收。
+此次前端與原後端相容，若需回復此次 Pages-only 更新，僅恢復已保存的前端版本，不回滾 Worker、不清除房間資料或配額。若未來變更後端及持久化格式，才另依授權的安全程序排空房間、驗證相容性並處理成對回復；Worker 回滾本身不回復 DO 資料。
 
 正式公開後維持服務，不因本次文件更新停止玩家或重新部署。後續原始碼上傳／協作不等同發布授權；GitHub main、隊友網站及其他服務須保持獨立。[部署說明](正式多人上線準備.md) 列環境與安全前提。
