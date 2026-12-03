@@ -11,6 +11,7 @@ export async function runRespawn(driver: Driver, browser: Browser): Promise<void
   const context = await driver.newContext(browser, "respawn")
   const page = await driver.openGame(context)
   await page.click("#play-solo")
+  await page.locator('[data-course="sunrise-scramble"]').click()
   await driver.waitFor(page, (s) => s.phase === "racing", 12_000, "race never started")
 
   // Reach at least one checkpoint under autopilot, then deliberately run off the edge.

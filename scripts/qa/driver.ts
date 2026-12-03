@@ -91,7 +91,10 @@ export function createDriver(options: DriverOptions) {
     const page = await context.newPage()
     page.on("pageerror", (error) => console.error("[page error]", error.message))
     await page.goto(base, { waitUntil: "domcontentloaded" })
-    await page.waitForSelector("#play-solo", { timeout: 20_000 })
+    await page.locator("#title-prompt").click({ timeout: 20_000 })
+    const mode = scenario === "multiplayer" ? "online" : "race"
+    await page.locator(`[data-mode="${mode}"]`).click()
+    await page.waitForSelector("#name-input")
     await page.waitForTimeout(900)
     return page
   }

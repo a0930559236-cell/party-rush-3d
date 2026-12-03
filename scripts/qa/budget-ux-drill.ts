@@ -1,6 +1,8 @@
 import { chromium } from "@playwright/test"
 import "./driver"
 
+// Legacy cost-guard probe (/api/status), not the current v3 multiplayer acceptance.
+
 // Derive the expected reset day from the live server instead of pinning a date.
 const statusRes = await fetch("http://localhost:8788/api/status")
 const statusPayload: unknown = await statusRes.json()
@@ -22,6 +24,8 @@ const b = await chromium.launch({
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
 await p.goto("http://localhost:8788", { waitUntil: "domcontentloaded" })
 // PAUSED party attempt: click Play Online with no code -> pre-flight must show the pause message
+await p.locator("#title-prompt").click()
+await p.locator('[data-mode="online"]').click()
 await p.waitForSelector("#play-online")
 await p.click("#play-online")
 await p.waitForFunction(
@@ -40,8 +44,10 @@ await p.screenshot({ path: ".omo/evidence/cost-guard/task-8-pause-message.png" }
 console.log("PARTY PAUSE UX PASS (screenshot saved)")
 // SOLO must still work while tripped
 await p.click("#error-reload")
-await p.waitForSelector("#play-solo")
+await p.locator("#title-prompt").click()
+await p.locator('[data-mode="race"]').click()
 await p.click("#play-solo")
+await p.locator('[data-course="sunrise-scramble"]').click()
 await p.waitForFunction(() => globalThis.wobble?.state().phase === "racing", undefined, {
   timeout: 15000,
 })

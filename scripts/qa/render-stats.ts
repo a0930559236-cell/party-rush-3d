@@ -27,8 +27,10 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 await page.goto(base, { waitUntil: "domcontentloaded" })
-await page.waitForSelector("#play-solo")
+await page.locator("#title-prompt").click()
+await page.locator('[data-mode="race"]').click()
 await page.click("#play-solo")
+await page.locator('[data-course="sunrise-scramble"]').click()
 await page.waitForTimeout(3800)
 await page.evaluate(() => {
   const api = globalThis.wobble

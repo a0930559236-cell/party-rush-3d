@@ -53,7 +53,7 @@ window.fixture={finish,unfinished(){ui.showFinish({title:'本關結算',timeMs:0
   assets.set("/style.css", {
     type: "text/css",
     bytes: Buffer.from(
-      ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch"]
+      ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch", "title"]
         .map((p) => fs.readFileSync(`src/client/styles/${p}.css`, "utf8"))
         .join("\n"),
     ),

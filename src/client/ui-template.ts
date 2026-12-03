@@ -1,11 +1,12 @@
 /** The overlay markup and the small pure helpers the UI renders with. */
 
 export const SCREENS = [
+  "title",
   "start",
+  "player",
   "outfit",
   "records",
   "share",
-  "modes",
   "courses",
   "settings",
   "lobby",
@@ -58,27 +59,53 @@ export const escapeHtml = (value: string): string =>
 export const TEMPLATE = /* html */ `
 <canvas id="stage" aria-label="Party Rush 3D 遊戲畫面"></canvas>
 
-<section class="screen screen--start" data-screen="start">
-  <div class="panel panel--start">
-    <h1 class="logo"><span class="logo__wobble">Party</span><span class="logo__rush">Rush</span><span class="logo__three">3D</span></h1>
-    <p class="tagline">跑、跳、飛撲，闖過障礙衝向終點！</p>
-    <div class="notice" id="gpu-warning" hidden>
-      <strong>畫面可能會很卡</strong>
-      <span>瀏覽器目前沒有使用顯示卡繪圖。Edge 請到 <code>edge://settings/system</code> 開啟「可用時使用圖形加速」，再把瀏覽器完全關閉後重開；Chrome 在 <code>chrome://settings/system</code>。</span>
+<section class="screen screen--title" data-screen="title">
+  <div class="title">
+    <h1 class="logo logo--title"><span class="logo__wobble">Party</span><span class="logo__rush">Rush</span><span class="logo__three">3D</span></h1>
+    <p class="tagline title__tagline">跑、跳、飛撲，闖過障礙衝向終點！</p>
+    <p class="title__prompt" id="title-prompt">點擊開始遊戲</p>
+  </div>
+  <p class="title__foot">開啟聲音遊玩更有趣　·　手機請轉成橫向</p>
+</section>
+
+<section class="screen screen--start" data-screen="start" hidden>
+  <div class="panel panel--wide panel--menu">
+    <h1 class="logo logo--small"><span class="logo__wobble">Party</span><span class="logo__rush">Rush</span><span class="logo__three">3D</span></h1>
+    <div class="notice notice--tip" id="gpu-warning" hidden>
+      <strong>電腦遊玩建議開啟瀏覽器的「圖形加速」</strong>
+      <span>開啟後畫面會順很多。Edge 到 <code>edge://settings/system</code>、Chrome 到 <code>chrome://settings/system</code>，打開「可用時使用圖形加速」，再把瀏覽器完全關閉後重開。</span>
     </div>
-    <label class="field">
-      <span class="field__label">玩家名稱</span>
-      <input id="name-input" class="field__input" maxlength="16" placeholder="玩家" autocomplete="off" />
-    </label>
-    <div class="actions">
-      <button id="play-solo" class="btn btn--primary" type="button">開始遊戲</button>
-      <button id="play-online" class="btn btn--secondary" type="button">開房間</button>
+    <h2 class="panel__title">選擇模式</h2>
+    <div class="mode-list">
+      <button type="button" class="mode-card mode-card--survival" data-mode="survival">
+        <span class="mode-card__name">生存淘汰</span>
+        <span class="mode-card__blurb">8 人連闖三關，每回合淘汰最後幾名，撐到最後的就是冠軍。</span>
+        <span class="mode-card__rule">8 → 6 → 4 → 冠軍</span>
+      </button>
+      <button type="button" class="mode-card mode-card--race" data-mode="race">
+        <span class="mode-card__name">競速闖關</span>
+        <span class="mode-card__blurb">選一張關卡，和 7 名電腦對手比誰先到終點。</span>
+        <span class="mode-card__rule">自選關卡</span>
+      </button>
+      <button type="button" class="mode-card mode-card--trial" data-mode="trial">
+        <span class="mode-card__name">限時挑戰</span>
+        <span class="mode-card__blurb">沒有對手，只跟時間比賽，依成績拿金、銀、銅牌。</span>
+        <span class="mode-card__rule">挑戰金牌</span>
+      </button>
+      <button type="button" class="mode-card mode-card--online" data-mode="online" id="mode-online">
+        <span class="mode-card__name">線上多人</span>
+        <span class="mode-card__blurb">開房間或輸入房號，和朋友一起跑三關比積分。</span>
+        <span class="mode-card__rule">2～8 人</span>
+      </button>
     </div>
-    <label class="field field--inline" id="room-field">
-      <span class="field__label">房號</span>
-      <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="請輸入 4 位數字房號" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
-      <button id="join-room" class="btn btn--secondary" type="button">加入房間</button>
-    </label>
+    <fieldset class="setting setting--rivals">
+      <legend class="field__label">電腦對手強度（單人模式）</legend>
+      <div class="segmented" id="rival-options">
+        <button type="button" class="segmented__item" data-rivals="easy">輕鬆</button>
+        <button type="button" class="segmented__item" data-rivals="mixed">標準</button>
+        <button type="button" class="segmented__item" data-rivals="hard">激烈</button>
+      </div>
+    </fieldset>
     <div class="menu-row">
       <button id="open-outfit" class="btn btn--ghost btn--small" type="button">角色造型</button>
       <button id="open-records" class="btn btn--ghost btn--small" type="button">排行榜</button>
@@ -87,7 +114,36 @@ export const TEMPLATE = /* html */ `
     </div>
     <p class="hint"><kbd>WASD</kbd> 移動 · <kbd>滑鼠</kbd> 轉視角 · <kbd>空白鍵</kbd> 跳躍 · <kbd>Shift</kbd> 飛撲 · <kbd>R</kbd> 回檢查點 · <kbd>Esc</kbd> 暫停</p>
   </div>
-  <button id="sound-toggle" class="sound" type="button" aria-pressed="false">音效：開</button>
+  <button id="sound-toggle" class="sound" type="button" aria-pressed="false">聲音：開</button>
+</section>
+
+<section class="screen screen--player" data-screen="player" hidden>
+  <div class="panel">
+    <p class="round-kicker" id="player-mode">競速闖關</p>
+    <h2 class="panel__title" id="player-title">輸入你的名字</h2>
+    <label class="field">
+      <span class="field__label">玩家名稱</span>
+      <input id="name-input" class="field__input" maxlength="16" placeholder="玩家" autocomplete="off" />
+    </label>
+    <div class="actions" id="solo-actions">
+      <button id="play-solo" class="btn btn--primary" type="button">開始比賽</button>
+    </div>
+    <div class="player-online" id="online-actions" hidden>
+      <div class="actions">
+        <button id="play-online" class="btn btn--primary" type="button">開房間</button>
+      </div>
+      <p class="player-online__or">或加入朋友的房間</p>
+      <label class="field field--inline" id="room-field">
+        <span class="field__label">房號</span>
+        <input id="room-input" class="field__input field__input--code" maxlength="4" placeholder="請輸入 4 位數字房號" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" />
+        <button id="join-room" class="btn btn--secondary" type="button">加入房間</button>
+      </label>
+    </div>
+    <div class="actions actions--end">
+      <button id="player-outfit" class="btn btn--ghost btn--small" type="button">角色造型</button>
+      <button id="player-back" class="btn btn--ghost" type="button">返回</button>
+    </div>
+  </div>
 </section>
 
 <section class="screen screen--outfit" data-screen="outfit" hidden>
@@ -146,40 +202,6 @@ export const TEMPLATE = /* html */ `
   </div>
 </section>
 
-<section class="screen screen--modes" data-screen="modes" hidden>
-  <div class="panel panel--wide">
-    <h2 class="panel__title">選擇模式</h2>
-    <div class="mode-list">
-      <button type="button" class="mode-card mode-card--survival" data-mode="survival">
-        <span class="mode-card__name">生存淘汰</span>
-        <span class="mode-card__blurb">8 人連闖三關，每回合淘汰最後幾名，撐到最後的就是冠軍。</span>
-        <span class="mode-card__rule">8 → 6 → 4 → 冠軍</span>
-      </button>
-      <button type="button" class="mode-card mode-card--race" data-mode="race">
-        <span class="mode-card__name">競速闖關</span>
-        <span class="mode-card__blurb">選一張關卡，和 7 名電腦對手比誰先到終點。</span>
-        <span class="mode-card__rule">自選關卡</span>
-      </button>
-      <button type="button" class="mode-card mode-card--trial" data-mode="trial">
-        <span class="mode-card__name">限時挑戰</span>
-        <span class="mode-card__blurb">沒有對手，只跟時間比賽，依成績拿金、銀、銅牌。</span>
-        <span class="mode-card__rule">挑戰金牌</span>
-      </button>
-    </div>
-    <fieldset class="setting setting--rivals">
-      <legend class="field__label">電腦對手強度</legend>
-      <div class="segmented" id="rival-options">
-        <button type="button" class="segmented__item" data-rivals="easy">輕鬆</button>
-        <button type="button" class="segmented__item" data-rivals="mixed">標準</button>
-        <button type="button" class="segmented__item" data-rivals="hard">激烈</button>
-      </div>
-    </fieldset>
-    <div class="actions actions--end">
-      <button id="modes-back" class="btn btn--ghost" type="button">返回</button>
-    </div>
-  </div>
-</section>
-
 <section class="screen screen--courses" data-screen="courses" hidden>
   <div class="panel panel--wide">
     <h2 class="panel__title" id="courses-title">選擇關卡</h2>
@@ -193,6 +215,14 @@ export const TEMPLATE = /* html */ `
 <section class="screen screen--settings" data-screen="settings" hidden>
   <div class="panel">
     <h2 class="panel__title">設定</h2>
+    <label class="setting volume-setting" for="music-volume">
+      <span class="field__label">背景音樂音量 <output id="music-volume-value" for="music-volume">25%</output></span>
+      <input id="music-volume" type="range" min="0" max="100" step="1" value="25" />
+    </label>
+    <label class="setting volume-setting" for="sfx-volume">
+      <span class="field__label">遊戲音效音量 <output id="sfx-volume-value" for="sfx-volume">100%</output></span>
+      <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100" />
+    </label>
     <fieldset class="setting">
       <legend class="field__label">畫質</legend>
       <div class="segmented" id="quality-options">

@@ -2,6 +2,13 @@
 
 本專案以實際 Git Commit 識別交付，不虛構新的版本號。`package.json` 仍為 0.1.0；以下日期依 Git 歷史與實際發布／使用者回報記錄，不以 Commit 時間冒充雲端部署時間。
 
+## 2026-12-03：PR #1 本機整合候選版（未發布）
+
+- 直接在 multiplayer 整合隊友 `a0930559236-cell` 的 `feature/title-bgm`／`e09d672671d8454767969fb503b6982d80f771b9`，保留原作者 Commit：新標題、模式先行主選單、桌面圖形加速建議，以及 CC0 選單／競賽音樂。沒有更新 GitHub main 或合併遠端 PR。
+- Jerry 的整合：設定新增背景音樂 0～100%（預設 25%）與遊戲音效 0～100%（預設 100%），即時獨立通道、localStorage 舊設定相容、總靜音、手機原生滑桿；音樂滑桿不控制 10 秒提示音。
+- 補齊新音量標籤字型，清理標題／音訊全域事件；瀏覽器工具同步新選單、QR 邀請及恢復路徑，新增真實媒體播放／WebAudio 通道與持久化回歸。
+- 本機完整測試 828／828、Client／Server Typecheck 通過，線上／離線 Build 通過；變更檔案 lint 通過，全專案舊 lint 問題另列。本機瀏覽器證據及限制見 [整合驗收](docs/標題音樂整合驗收.md)。未部署，沒有將既有 Production 的 8／8 真人證據套用到本版。
+
 ## 2026-12-03：正式多人版本
 
 正式網站：https://party-rush-3d.pages.dev 。已部署程式 `41c62b764350de809f577a9e92a58cde2f07df96`；Pages／Worker 部署識別與真人證據見 [Production 驗收](docs/Production正式發布驗收.md)。

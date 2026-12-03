@@ -1,9 +1,11 @@
 /**
- * Procedural sound. Every cue is synthesised with WebAudio oscillators and noise
- * buffers — no sampled assets, nothing licensed, nothing to fail to download.
+ * Sound. Every cue is synthesised with WebAudio oscillators and noise
+ * buffers; only the background music is a file (music.ts, CC0 tracks).
  */
 
+import { audioVolume, DEFAULT_SFX_VOLUME } from "./audio-settings"
 import { CueGuard } from "./impact-guard"
+import { MusicPlayer, wantedTrack } from "./music"
 
 /** Simultaneous cue voices allowed on the bus; extras drop instead of clipping. */
 const MAX_VOICES = 12
@@ -39,8 +41,12 @@ export type Cue = (typeof CUES)[number]
 export class AudioKit {
   private context: AudioContext | null = null
   private master: GainNode | null = null
-  private musicGain: GainNode | null = null
-  private musicTimer: ReturnType<typeof globalThis.setInterval> | null = null
+  private effects: GainNode | null = null
+  private sfxVolume = DEFAULT_SFX_VOLUME
+  private readonly music = new MusicPlayer()
+  private menuMusic = false
+  private raceMusic = false
+  private hidden = false
   private activeVoices = 0
   private readonly cueGuard = new CueGuard(CUE_RETRIGGER_SEC)
   private enabled = true
@@ -70,12 +76,17 @@ export class AudioKit {
     compressor.release.value = 0.18
     master.connect(compressor)
     compressor.connect(context.destination)
+    const effects = context.createGain()
+    effects.gain.value = this.sfxVolume
+    effects.connect(master)
     const music = context.createGain()
-    music.gain.value = 0.16
+    music.gain.value = 1
     music.connect(master)
     this.context = context
     this.master = master
-    this.musicGain = music
+    this.effects = effects
+    this.music.prime(context, music)
+    this.syncMusic()
   }
 
   setMuted(muted: boolean): void {
@@ -83,6 +94,44 @@ export class AudioKit {
     if (this.master !== null && this.context !== null) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.5, this.context.currentTime, 0.05)
     }
+    this.syncMusic()
+  }
+
+  setMusicVolume(volume: number): void {
+    this.music.setVolume(volume, this.context)
+  }
+
+  setSfxVolume(volume: number): void {
+    this.sfxVolume = audioVolume(volume, DEFAULT_SFX_VOLUME)
+    if (this.effects !== null && this.context !== null)
+      this.effects.gain.setTargetAtTime(this.sfxVolume, this.context.currentTime, 0.02)
+  }
+
+  /** Menu music on or off (called every frame with whether a menu screen shows). */
+  setMenuMusic(on: boolean): void {
+    if (on === this.menuMusic) return
+    this.menuMusic = on
+    this.syncMusic()
+  }
+
+  /** The page went to the background (or came back): music pauses meanwhile. */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return
+    this.hidden = hidden
+    this.syncMusic()
+  }
+
+  private syncMusic(): void {
+    if (this.context === null) return
+    this.music.play(
+      wantedTrack({
+        menu: this.menuMusic,
+        race: this.raceMusic,
+        muted: !this.enabled,
+        hidden: this.hidden,
+      }),
+      this.context,
+    )
   }
 
   play(cue: Cue, intensity = 1): void {
@@ -150,47 +199,25 @@ export class AudioKit {
     }
   }
 
-  /** A four-bar bouncy loop that ticks along under the race. */
+  /** The race track: from the countdown until the finish (or a pause). */
   startMusic(): void {
-    const context = this.context
-    const music = this.musicGain
-    if (context === null || music === null || this.musicTimer !== null) return
-    const notes = [261.63, 329.63, 392, 329.63, 293.66, 349.23, 440, 349.23]
-    let step = 0
-    const tick = (): void => {
-      const frequency = notes[step % notes.length]
-      if (frequency !== undefined && this.enabled) {
-        const osc = context.createOscillator()
-        const gain = context.createGain()
-        osc.type = "triangle"
-        osc.frequency.value = frequency / 2
-        gain.gain.setValueAtTime(0.0001, context.currentTime)
-        gain.gain.exponentialRampToValueAtTime(0.5, context.currentTime + 0.02)
-        gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.28)
-        osc.connect(gain)
-        gain.connect(music)
-        osc.start()
-        osc.stop(context.currentTime + 0.3)
-      }
-      step += 1
-    }
-    tick()
-    this.musicTimer = globalThis.setInterval(tick, 320)
+    if (this.raceMusic) return
+    this.raceMusic = true
+    this.syncMusic()
   }
 
   stopMusic(): void {
-    if (this.musicTimer !== null) {
-      globalThis.clearInterval(this.musicTimer)
-      this.musicTimer = null
-    }
+    if (!this.raceMusic) return
+    this.raceMusic = false
+    this.syncMusic()
   }
 
   dispose(): void {
-    this.stopMusic()
+    this.music.dispose()
     if (this.context !== null) void this.context.close()
     this.context = null
     this.master = null
-    this.musicGain = null
+    this.effects = null
     this.activeVoices = 0
   }
 
@@ -214,7 +241,7 @@ export class AudioKit {
     gainValue: number,
   ): void {
     const context = this.context
-    const master = this.master
+    const master = this.effects
     if (context === null || master === null) return
     if (!this.acquireVoice()) return
     const osc = context.createOscillator()
@@ -253,7 +280,7 @@ export class AudioKit {
 
   private noise(at: number, duration: number, cutoff: number, gainValue: number): void {
     const context = this.context
-    const master = this.master
+    const master = this.effects
     if (context === null || master === null) return
     if (!this.acquireVoice()) return
     const frames = Math.floor(context.sampleRate * duration)

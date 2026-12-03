@@ -11,6 +11,7 @@ export async function runNpc(driver: Driver, browser: Browser): Promise<void> {
   const context = await driver.newContext(browser, "npc")
   const page = await driver.openGame(context)
   await page.click("#play-solo")
+  await page.locator('[data-course="sunrise-scramble"]').click()
   await driver.waitFor(page, (s) => s.phase === "racing", 12_000, "race never started")
   const before = await driver.readState(page)
   if (before.npcs < 2) throw new ScenarioFailure("npc", `expected NPC racers, found ${before.npcs}`)

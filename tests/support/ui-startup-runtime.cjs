@@ -81,7 +81,7 @@ async function main() {
     type: "application/javascript",
     bytes: fs.readFileSync(path.join(work, "main.js")),
   })
-  const css = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch"]
+  const css = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch", "title"]
     .map((p) => fs.readFileSync(`src/client/styles/${p}.css`, "utf8"))
     .join("\n")
   assets.set("/assets/style.css", { type: "text/css", bytes: Buffer.from(css) })
@@ -89,6 +89,11 @@ async function main() {
     assets.set(`/assets/fonts/${font}`, {
       type: "font/woff2",
       bytes: fs.readFileSync(`src/client/fonts/${font}`),
+    })
+  for (const track of ["menu", "race"])
+    assets.set(`/assets/music/${track}.mp3`, {
+      type: "audio/mpeg",
+      bytes: fs.readFileSync(`src/client/music/${track}.mp3`),
     })
   const executablePath = fs.existsSync(chromium.executablePath())
     ? chromium.executablePath()
@@ -116,6 +121,8 @@ async function main() {
     page.on("pageerror", (e) => errors.push(e.message))
     await page.goto(origin)
     await page.waitForFunction(() => !!window.wobble)
+    await page.locator("#title-prompt").click()
+    await page.locator('[data-mode="online"]').click()
     const input = page.locator("#room-input")
     assert.equal(await input.inputValue(), "")
     assert.equal(await input.getAttribute("placeholder"), "請輸入 4 位數字房號")
@@ -137,13 +144,16 @@ async function main() {
     for (const selector of new Set(selectors))
       assert((await page.locator(selector).count()) > 0, `Missing required selector ${selector}`)
     assert.equal(await page.locator("#lock-hint").count(), 1)
-    await page.locator("#play-solo").click()
+    await page.locator("#title-prompt").click()
     await page.locator('[data-mode="race"]').click()
+    await page.locator("#play-solo").click()
     await page.locator('[data-course="sunrise-scramble"]').click()
     await page.waitForFunction(() => window.wobble.state().phase === "racing")
     assert.equal(await page.locator("#boot-error").count(), 0)
     await page.reload()
     await page.waitForFunction(() => !!window.wobble)
+    await page.locator("#title-prompt").click()
+    await page.locator('[data-mode="online"]').click()
     await page.evaluate(() => {
       window.__widgetFailure = true
     })
@@ -199,6 +209,9 @@ async function main() {
       "A genuine missing element must remain a single fatal error",
     )
     assert((await page.locator("#boot-error").innerText()).includes("#lock-hint"))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(100)
+    assert.equal(errors.length, previousErrors + 1, "Disposed title handlers must not run again")
     console.log(
       JSON.stringify({
         device: mobile ? "mobile-emulation" : "desktop",

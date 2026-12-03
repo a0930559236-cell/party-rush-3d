@@ -23,6 +23,7 @@ export async function runSolo(driver: Driver, browser: Browser): Promise<void> {
   const page = await driver.openGame(context)
   await page.fill("#name-input", "Wobbler")
   await page.click("#play-solo")
+  await page.locator('[data-course="sunrise-scramble"]').click()
   await driver.waitFor(page, (s) => s.phase === "racing", 12_000, "race never started")
 
   await driver.trackPeaks(page)

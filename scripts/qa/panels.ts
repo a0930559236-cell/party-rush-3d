@@ -8,7 +8,8 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 await page.goto(base, { waitUntil: "domcontentloaded" })
-await page.waitForSelector("#play-solo")
+await page.locator("#title-prompt").click()
+await page.locator('[data-mode="race"]').click()
 await page.waitForTimeout(600)
 await page.screenshot({ path: "evidence/panel-start.png" })
 await page.evaluate(() => {

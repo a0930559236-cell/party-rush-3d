@@ -1,6 +1,6 @@
 /* P4: mode select, round results, the big banner, medals, HUD note. */
 
-.screen--modes,
+.screen--player,
 .screen--round {
   background: radial-gradient(
     120% 90% at 50% 0%,

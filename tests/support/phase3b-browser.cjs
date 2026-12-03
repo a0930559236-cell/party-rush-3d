@@ -97,6 +97,8 @@ async function pageFor(index, mobile = false) {
   )
   await page.goto(origin, { waitUntil: "networkidle" })
   await page.waitForFunction(() => !!window.wobble)
+  await page.locator("#title-prompt").click()
+  await page.locator(`[data-mode="${process.argv.includes("--solo") ? "race" : "online"}"]`).click()
   await page.locator("#name-input").fill(`Runner${index}`)
   page.fixtureCodes = codes
   return { page, context, states, errors, codes, deadlines, roundResults }
@@ -147,7 +149,7 @@ async function main() {
   await build("src/client/main.ts", path.join(site, "assets/main.js"), {
     PARTY_SERVER_URL: JSON.stringify(process.argv.includes("--solo") ? "" : backend.origin),
   })
-  const parts = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch"]
+  const parts = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch", "title"]
   files.set("/index.html", {
     type: "text/html; charset=utf-8",
     bytes: fs.readFileSync("src/client/index.html"),
@@ -178,6 +180,11 @@ async function main() {
     process.env.LOCALAPPDATA,
     "ms-playwright/chromium-1255/chrome-win64/chrome.exe",
   )
+  for (const track of ["menu", "race"])
+    files.set(`/assets/music/${track}.mp3`, {
+      type: "audio/mpeg",
+      bytes: fs.readFileSync(`src/client/music/${track}.mp3`),
+    })
   const executablePath = fs.existsSync(installed) ? installed : fallback
   assert(fs.existsSync(executablePath), "No installed Chromium; do not download automatically")
   browser = await chromium.launch({
@@ -195,7 +202,6 @@ async function main() {
     assert.equal(await page.locator("#play-online").isVisible(), false)
     assert.equal(await page.locator("#room-field").isVisible(), false)
     await page.locator("#play-solo").click()
-    await page.locator('[data-mode="race"]').click()
     await page.locator('[data-course="sunrise-scramble"]').click()
     await page.waitForFunction(() => window.wobble.state().phase === "racing")
     const before = await page.evaluate(() => window.wobble.state())
@@ -219,7 +225,7 @@ async function main() {
     if (process.argv.includes("--survival")) {
       await page.goto(`${origin}/?mode=survival&round=3&watch=1&rivals=hard`)
       await page.waitForFunction(() => !!window.wobble)
-      await page.locator("#play-solo").click()
+      await page.locator("#title-prompt").click()
       await page.waitForFunction(
         () => {
           const state = window.wobble.state()
@@ -324,6 +330,7 @@ async function main() {
         await host.locator("#share-back").click()
         await client.page.goto(invitation)
         await client.page.waitForFunction(() => !!window.wobble)
+        await client.page.locator("#title-prompt").click()
         assert.equal(await client.page.locator("#room-input").inputValue(), code)
         await client.page.locator("#name-input").fill(`Runner${i}`)
       } else {
@@ -402,6 +409,9 @@ async function main() {
         .filter({ hasText: "Runner1" })
         .getAttribute("data-player-id")
       await guest.page.reload({ waitUntil: "networkidle" })
+      await guest.page.locator("#title-prompt").click()
+      if (await guest.page.locator('[data-mode="online"]').isVisible())
+        await guest.page.locator('[data-mode="online"]').click()
       await guest.page.locator("#join-room").click()
       await guest.page.waitForFunction(
         () => document.getElementById("party-connection").textContent === "已連線",
@@ -416,6 +426,9 @@ async function main() {
         .filter({ hasText: "Runner0" })
         .getAttribute("data-player-id")
       await host.reload({ waitUntil: "networkidle" })
+      await host.locator("#title-prompt").click()
+      if (await host.locator('[data-mode="online"]').isVisible())
+        await host.locator('[data-mode="online"]').click()
       await host.locator("#join-room").click()
       await host.waitForFunction(
         () => document.getElementById("party-connection").textContent === "已連線",

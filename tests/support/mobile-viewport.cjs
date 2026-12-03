@@ -41,7 +41,7 @@ ${baseline ? `root.classList.add('touch-mode');ui.touchLayer.hidden=false;let re
 function racing(){ui.setPartyMode(true);ui.setRoom(snapshot,'Player 0');ui.setPartyAuthority(authority);ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已連線',true);ui.show('hud');document.getElementById('timer').textContent='00:50.000';document.getElementById('place').textContent='2 / 8';}
 function box(selector){const r=root.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};}
 window.audioGesture=()=>{const Native=window.AudioContext;let context;window.AudioContext=class extends Native{constructor(){super();context=this}};const button=document.createElement('button');button.textContent='Audio test';button.style.cssText='position:fixed;top:0;left:0;z-index:9999';button.onclick=()=>{const audio=new AudioKit();audio.unlock();audio.play('deadline-start');window.audioGestureState=context.state;window.AudioContext=Native;button.remove();setTimeout(()=>audio.dispose(),400)};document.body.append(button)};
-window.fixture={racing,deadline(on){ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown(on?{...match,finishDeadlineMs:110000}:undefined,100000);},roomTime(ms){ui.setPartyRoomTime(100000+ms,100000)},countdown(now){ui.setPartyFinishCountdown({...match,finishDeadlineMs:110000},now)},lobby(){ui.setRoom({...snapshot,phase:'lobby'},'Player 0');ui.show('lobby');},solo(){ui.setPartyMode(false);ui.show('hud');},newCode(){ui.setRoom({...snapshot,code:'0000',phase:'lobby'},'Player 0');},dispose,sample(){return input?.sample(0,false)},orbit(){return input?.takeOrbitDelta()},respawn(){return input?.consumeRespawn()},async sound(cue,muted=false){const Native=window.AudioContext;let context;window.AudioContext=class extends OfflineAudioContext{constructor(){super(1,44100,44100);context=this}};try{const audio=new AudioKit();audio.setMuted(muted);audio.unlock();audio.play(cue);const buffer=await context.startRendering(),data=buffer.getChannelData(0);let power=0,peak=0,crossings=0,last=0;for(let i=0;i<data.length;i++){const value=data[i];power+=value*value;peak=Math.max(peak,Math.abs(value));if(Math.abs(value)>0.0001){last=i;if(i>0&&data[i-1]<0&&value>=0)crossings++}}return {rms:Math.sqrt(power/data.length),peak,crossings,duration:last/44100}}finally{window.AudioContext=Native}},metrics(){return {root:box('#stage'),canvasWidth:ui.canvas.width,canvasHeight:ui.canvas.height,cameraAspect:kit?.camera.aspect,resizes,pauses,bar:box('#party-bar'),hud:box('.hud'),timer:box('#timer'),pause:box('#touch-pause'),jump:box('#touch-jump'),dive:box('#touch-dive'),respawn:box('#touch-respawn'),scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight};}};racing();
+window.fixture={racing,deadline(on){ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown(on?{...match,finishDeadlineMs:110000}:undefined,100000);},roomTime(ms){ui.setPartyRoomTime(100000+ms,100000)},countdown(now){ui.setPartyFinishCountdown({...match,finishDeadlineMs:110000},now)},lobby(){ui.setRoom({...snapshot,phase:'lobby'},'Player 0');ui.show('lobby');},solo(){ui.setPartyMode(false);ui.show('hud');},newCode(){ui.setRoom({...snapshot,code:'0000',phase:'lobby'},'Player 0');},dispose,sample(){return input?.sample(0,false)},orbit(){return input?.takeOrbitDelta()},respawn(){return input?.consumeRespawn()},async sound(cue,muted=false){const Native=window.AudioContext,NativeAudio=window.Audio;window.Audio=undefined;let context;window.AudioContext=class extends OfflineAudioContext{constructor(){super(1,44100,44100);context=this}};try{const audio=new AudioKit();audio.setMuted(muted);audio.unlock();audio.play(cue);const buffer=await context.startRendering(),data=buffer.getChannelData(0);let power=0,peak=0,crossings=0,last=0;for(let i=0;i<data.length;i++){const value=data[i];power+=value*value;peak=Math.max(peak,Math.abs(value));if(Math.abs(value)>0.0001){last=i;if(i>0&&data[i-1]<0&&value>=0)crossings++}}return {rms:Math.sqrt(power/data.length),peak,crossings,duration:last/44100}}finally{window.AudioContext=Native;window.Audio=NativeAudio}},metrics(){return {root:box('#stage'),canvasWidth:ui.canvas.width,canvasHeight:ui.canvas.height,cameraAspect:kit?.camera.aspect,resizes,pauses,bar:box('#party-bar'),hud:box('.hud'),timer:box('#timer'),pause:box('#touch-pause'),jump:box('#touch-jump'),dive:box('#touch-dive'),respawn:box('#touch-respawn'),scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight};}};racing();
 `
 }
 async function bundle(source, baseline) {
@@ -62,7 +62,17 @@ async function bundle(source, baseline) {
   assets.set(`${prefix}.css`, {
     type: "text/css",
     bytes: Buffer.from(
-      ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch"]
+      [
+        "fonts",
+        "base",
+        "lobby",
+        "hud",
+        "finish",
+        "menus",
+        "modes",
+        "touch",
+        ...(baseline ? [] : ["title"]),
+      ]
         .map((p) => fs.readFileSync(path.join(source, "client/styles", `${p}.css`), "utf8"))
         .join("\n"),
     ),

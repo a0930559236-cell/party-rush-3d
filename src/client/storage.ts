@@ -8,6 +8,7 @@
 
 import { HATS, type Hat, PATTERNS, type Pattern } from "../shared/cosmetics"
 import { RIVAL_STRENGTHS, type RivalStrength } from "../shared/npc"
+import { audioVolume, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME } from "./audio-settings"
 
 const PREFIX = "party-rush-3d:"
 
@@ -70,6 +71,8 @@ export type QualityLevel = (typeof QUALITY_LEVELS)[number]
 export type Settings = {
   readonly quality: QualityLevel | null // null = pick automatically for this device
   readonly muted: boolean
+  readonly musicVolume: number
+  readonly sfxVolume: number
   readonly showFps: boolean
   /** How strong the seven computer rivals are in solo races and tournaments. */
   readonly rivals: RivalStrength
@@ -78,6 +81,8 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   quality: null,
   muted: false,
+  musicVolume: DEFAULT_MUSIC_VOLUME,
+  sfxVolume: DEFAULT_SFX_VOLUME,
   showFps: false,
   rivals: "mixed",
 }
@@ -88,6 +93,8 @@ export function parseSettings(value: unknown): Settings | null {
   return {
     quality,
     muted: value.muted === true,
+    musicVolume: audioVolume(value.musicVolume, DEFAULT_MUSIC_VOLUME),
+    sfxVolume: audioVolume(value.sfxVolume, DEFAULT_SFX_VOLUME),
     showFps: value.showFps === true,
     rivals: RIVAL_STRENGTHS.find((strength) => strength === value.rivals) ?? "mixed",
   }

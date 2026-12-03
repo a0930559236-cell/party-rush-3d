@@ -27,8 +27,19 @@ class BuildFailedError extends Error {
 const OFFLINE = process.argv.includes("--offline")
 const OUT_DIR = OFFLINE ? "dist-offline" : "dist"
 const STAGE_DIR = OFFLINE ? ".build-stage-offline" : ".build-stage"
-const CSS_PARTS = ["fonts", "base", "lobby", "hud", "finish", "menus", "modes", "touch"] as const
+const CSS_PARTS = [
+  "fonts",
+  "base",
+  "lobby",
+  "hud",
+  "finish",
+  "menus",
+  "modes",
+  "touch",
+  "title",
+] as const
 const FONT_DIR = "src/client/fonts"
+const MUSIC_DIR = "src/client/music"
 const CHARSET_FILE = `${FONT_DIR}/charset.txt`
 
 /** Multiplayer server for this build (src/client/server-config.ts). Offline never has one. */
@@ -115,6 +126,12 @@ async function build(): Promise<void> {
     await mkdir(`${STAGE_DIR}/assets/fonts`, { recursive: true })
     for (const font of fonts) await cp(join(FONT_DIR, font), `${STAGE_DIR}/assets/fonts/${font}`)
   }
+
+  // Background music (src/client/music/README.md): plain files beside the
+  // page in both builds; <audio> elements can load them even from file://.
+  await mkdir(`${STAGE_DIR}/assets/music`, { recursive: true })
+  for (const track of (await readdir(MUSIC_DIR)).filter((file) => file.endsWith(".mp3")))
+    await cp(join(MUSIC_DIR, track), `${STAGE_DIR}/assets/music/${track}`)
 
   // Swap into place without ever removing OUT_DIR itself.
   await mkdir(`${OUT_DIR}/assets`, { recursive: true })

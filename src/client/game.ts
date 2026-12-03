@@ -90,6 +90,7 @@ import { SurvivalRun } from "./survival-run"
 import { TouchControls } from "./touch-controls"
 import type { FinishView, RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
+import type { Screen } from "./ui-template"
 import { bindViewport } from "./viewport"
 import { ScreenWakeLock } from "./wake-lock"
 
@@ -120,6 +121,19 @@ function enterPhoneFullscreen(): void {
     })
     .catch(() => undefined)
 }
+
+/** Screens that play the menu music (the title screen onward, outside races). */
+const MENU_MUSIC_SCREENS: ReadonlySet<Screen> = new Set<Screen>([
+  "title",
+  "start",
+  "player",
+  "courses",
+  "outfit",
+  "records",
+  "settings",
+  "share",
+  "lobby",
+])
 
 /** Phones draw at most this often (see FrameLoop). */
 const PHONE_MAX_FPS = 60
@@ -232,7 +246,16 @@ export class Game {
         onPlaySolo: (name, colorIndex, courseId, mode) =>
           this.playSolo(name, colorIndex, courseId, mode),
         onPlaySurvival: (name, colorIndex) => this.startSurvival(name, colorIndex),
-        onPlayShortcut: (name, colorIndex) => this.playShortcut(name, colorIndex),
+        onPlayShortcut: (name, colorIndex) => {
+          this.unlockAudio()
+          this.playShortcut(name, colorIndex)
+        },
+        onTitleEnter: () => {
+          this.unlockAudio()
+          // An invitation link (?room=1234) goes straight to joining that room.
+          if (invitedRoomCode(globalThis.location.search) !== null) this.ui.openPlayer("online")
+          else this.ui.show("start")
+        },
         onRivalsChange: (rivals) => this.updateSettings({ rivals }),
         onRoundNext: () => this.nextRound(),
         onRoundRetry: () =>
@@ -278,6 +301,14 @@ export class Game {
           this.audio.setMuted(muted)
           this.updateSettings({ muted })
         },
+        onMusicVolumeChange: (musicVolume) => {
+          this.audio.setMusicVolume(musicVolume)
+          this.updateSettings({ musicVolume })
+        },
+        onSfxVolumeChange: (sfxVolume) => {
+          this.audio.setSfxVolume(sfxVolume)
+          this.updateSettings({ sfxVolume })
+        },
         onProfileChange: (profile) => {
           saveProfile(profile)
           this.wear(profile)
@@ -315,6 +346,8 @@ export class Game {
       },
     )
     this.audio.setMuted(this.settings.muted)
+    this.audio.setMusicVolume(this.settings.musicVolume)
+    this.audio.setSfxVolume(this.settings.sfxVolume)
 
     this.kit = createSceneKit(
       this.ui.canvas,
@@ -382,7 +415,11 @@ export class Game {
     })
     document.addEventListener("click", this.onClick)
     document.addEventListener("pointerlockchange", this.onPointerLockChange)
-    this.ui.show("start")
+    this.ui.show("title")
+    // Any later click or key keeps the sound running (e.g. after ?share=1
+    // skipped the title screen, or a phone suspended the audio).
+    document.addEventListener("click", this.onAudioGesture, { capture: true })
+    globalThis.addEventListener("keydown", this.onAudioGesture, { capture: true })
     this.shortcut = parseShortcut(
       globalThis.location.search,
       this.courses.map((course) => course.id),
@@ -1065,7 +1102,8 @@ export class Game {
     const name = rendererName(this.kit.renderer)
     this.ui.setGpuName(name === null ? "" : `繪圖裝置：${name}`)
     const software = name !== null && isSoftwareRendererName(name)
-    this.ui.showGpuWarning(software)
+    // The tip is about a desktop browser setting; phones have nothing to switch on.
+    this.ui.showGpuWarning(software && !this.coarsePointer)
     if (software && this.settings.quality === null) this.setQuality("low")
   }
 
@@ -1150,6 +1188,8 @@ export class Game {
       this.input.exitPointerLock()
     }
     this.ui.setLockHint(wanted && !this.input.pointerLocked)
+    const screen = this.ui.currentScreen
+    this.audio.setMenuMusic(screen !== null && MENU_MUSIC_SCREENS.has(screen))
     const phase = this.clock.phase
     this.wakeLock.want(
       !this.paused &&
@@ -1403,7 +1443,19 @@ export class Game {
 
   /** A phone call, a notification, switching apps: a solo race waits on the pause screen. */
   private readonly onVisibilityChange = (): void => {
+    this.audio.setHidden(document.hidden)
     if (document.hidden) this.pauseRace()
+  }
+
+  /** Starts (or resumes) the sound; harmless to call on every click. */
+  private readonly onAudioGesture = (): void => this.unlockAudio()
+
+  private unlockAudio(): void {
+    try {
+      this.audio.unlock()
+    } catch {
+      // No WebAudio in this browser: the game runs silent.
+    }
   }
 
   private trackFrameRate(dt: number): void {
@@ -1498,11 +1550,14 @@ export class Game {
   }
 
   dispose(): void {
+    this.ui.dispose()
     this.unbindViewport()
     this.clearRoundTimer()
     this.loop.stop()
     globalThis.removeEventListener("keydown", this.onKeyDown)
     document.removeEventListener("click", this.onClick)
+    document.removeEventListener("click", this.onAudioGesture, true)
+    globalThis.removeEventListener("keydown", this.onAudioGesture, true)
     document.removeEventListener("visibilitychange", this.onVisibilityChange)
     this.wakeLock.want(false)
     document.removeEventListener("pointerlockchange", this.onPointerLockChange)
