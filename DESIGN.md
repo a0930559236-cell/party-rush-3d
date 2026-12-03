@@ -1,5 +1,7 @@
 # DESIGN.md — Wobble Rush 3D
 
+> 上游視覺契約保留文件；不代表 Party Rush 3D 現行部署或玩法規格。2026-12-03 本專題已使用三張關卡、原單人／淘汰模式及正式多人積分賽，見 [README](README.md) 與 [技術交接](docs/多人連線交接.md)。上游研究紀錄的網域／單關假設僅為歷史。
+
 The visual contract. Every colour, material, motion curve and UI component in the game
 resolves to a token defined here. Nothing in this document references, reuses or imitates
 Fall Guys artwork, characters, names or trademarks — the shape language, palette and
@@ -11,7 +13,7 @@ mascot below are original to Wobble Rush 3D.
 |---|---|---|
 | Level & art-direction research (librarian) | obstacle tuning values, pacing heuristics, HUD conventions, palette construction rules | Sweeper 150°/s and 2 s telegraph dwell adopted as starting points; checkpoint-after-every-knockdown-hazard rule adopted; `MM:SS.mmm` stopwatch adopted; **explicit IP warning logged** — ripped Fall Guys rigs found in public clone repos, none used here. |
 | Three.js technique research (librarian, 2 lanes) | r180+ kinematic controller, `games_fps` substep loop, capsule/AABB resolution, `MeshPhysicalMaterial` clearcoat, `RoomEnvironment` + PMREM, `PCFSoftShadowMap`, `Points` particles, `InstancedMesh` | Fixed-step accumulator + capped substeps adopted; slope-threshold ground test (`normal.y >= 0.6`, stricter than the example's 0.15 because our decks are flat) adopted; ACESFilmic + SRGB output adopted; PMREM room environment adopted for the glossy toy look. |
-| Cloudflare/Hono research (librarian) | DO WebSocket Hibernation API, wrangler assets + custom domain config | Hibernation handlers + `serializeAttachment` adopted; `routes[].custom_domain` adopted for the mengmota.com hostname. |
+| Cloudflare/Hono research (librarian, upstream history) | DO WebSocket Hibernation API, original assets/custom-domain setup | Hibernation and `serializeAttachment` were retained; Party Rush 3D now separates Pages static hosting and API-only Workers, without adopting the upstream domain. |
 | Embedded Layer-A/Layer-B brand references | *skipped* | The surface is a 3D game canvas with a thin HUD overlay, not a marketing/product UI. The curated brand systems (Linear/Stripe/Notion-class product UI) do not describe a toy-arcade game shell, so the palette and motion language below are authored from the colour-theory and game-art-direction findings instead. Recorded as a deliberate skip, per the design gate. |
 
 ## 1. Brand posture
@@ -164,4 +166,22 @@ parallax drift.
   would improve the silhouette but costs an asset pipeline this scope does not need.
 - Remote-player interpolation is position-only (no full state reconciliation); acceptable for
   a friendly race, not for a competitive ladder.
-- One course ships. The course format is data-driven, so more are additive.
+- Upstream shipped one course. Party Rush 3D has Sunrise Scramble, Frost Peaks and Neon City; the original single-course assumption is no longer the product specification.
+
+## 10. Party Rush 3D multiplayer integration
+
+The teammate-authored maps, character physics, NPC logic, podium scene and visual style remain
+the base. The multiplayer branch reuses these systems, feeding server-approved standings into
+the original 3D podium rather than creating a separate ceremony.
+
+Mobile HUD fields keep room, course, human/AI counts, points and room lifetime compact. A
+pointer-transparent translucent central finish countdown supplements the short upper notice;
+the server controls its 10-second deadline, and the existing AudioKit supplies brief per-second
+and urgent last-three-second cues. DNF stays internal; players see 「未完賽」.
+
+Viewport adaptation uses actual visual viewport dimensions, Canvas/Camera resize and safe-area
+insets. iOS browser controls may remain visible: no forced PWA, home-screen install or successful
+Fullscreen requirement. Original Android touch and desktop control paths are preserved.
+
+Actual implementation may vary by quality preset and course theme; this upstream visual
+contract does not replace source code or the [release acceptance record](docs/Production正式發布驗收.md).

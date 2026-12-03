@@ -1,161 +1,115 @@
 # Party Rush 3D
 
-Vibe Coding 期末專題：3D 派對障礙闖關遊戲。以 [code-yeongyu/wobble-rush-3d](https://github.com/code-yeongyu/wobble-rush-3d)（MIT 授權）為基礎改作，原作者的著作權聲明保留在 [`LICENSE`](LICENSE)。
+Three.js、TypeScript 與 Bun 製作的 3D 派對障礙競速遊戲，支援單人遊玩、生存淘汰賽及**正式線上多人三關積分賽**。
 
-- 遊戲網址（GitHub Pages）：https://a0930559236-cell.github.io/party-rush-3d/
-- 多人連線（Cloudflare Workers）由組員負責，程式在 `src/server/` 等處保留。
-- 現場試玩投影頁：網址加 `?share=1` 直接開啟大型 QR code。
-- 使用的第三方套件：Three.js（MIT）、[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)（MIT，QR code 投影頁）；字型 Baloo 2（OFL）、jf open 粉圓（OFL），見 `scripts/fonts/README.md`。
+**[開啟正式遊戲](https://party-rush-3d.pages.dev)**：電腦與手機直接用瀏覽器遊玩，不必安裝。多人需要網路、WebGL、Web Crypto 與 HTTPS。
 
-以下為原專案的說明。
+本專題以 [code-yeongyu/wobble-rush-3d](https://github.com/code-yeongyu/wobble-rush-3d) 為 MIT 基礎改作，保留原作者 Git 歷史與 [LICENSE](LICENSE)。隊友的單人、關卡、造型與演出，以及本分支新增的線上多人整合，分工如下，並非全部由多人開發者從零製作。
 
----
+## 開始遊戲
 
-# Wobble Rush 3D
+### 單人及原生存淘汰賽
 
-A bright, toy-like 3D obstacle-course racer that runs in the browser — single player against AI
-racers, or online with friends in a shared lobby. Built with Three.js, TypeScript and Bun, and
-deployed to Cloudflare Workers with multiplayer running on a Durable Object.
+點「開始遊戲」，選生存淘汰、競速闖關或限時挑戰。晨光樂園、冰晶雪嶺、霓虹夜城三張地圖，包含旋轉橫桿、擺錘、冰面、彈跳墊、消失地板及檢查點。原有角色造型、AI 難度、本機排行榜、程序音效與 3D 頒獎台均保留。
 
-**▶ Play it: https://wobble-rush.mengmota.com**
+單人生存淘汰採原本晉級／淘汰規則；**線上多人累積積分，不逐關淘汰**。離線建置只提供單人內容。
 
-![Wobble Rush 3D — sweeper section](docs/media/sweepers.png)
+### 線上多人：開房 → 掃碼 → 三關
 
-Everything here is original: the course, the mascot, the palette and the art direction. No Fall
-Guys assets, characters, names or trademarks are used or reproduced.
+1. 在正式網站輸入暱稱，點「開房間」，完成 Cloudflare Turnstile 真人驗證。
+2. 取得四位數字房號；前導零有效。從大廳開啟**房間 QR Code**，或分享房號／邀請連結。
+3. 朋友可輸入房號加入；手機掃房間 QR 後帶入同房房號，再完成加入。一般加入不需要管理密鑰。
+4. 房主在**大廳**選 AI 數量，預設 0；真人加入時會自動縮減 AI。至少 **2 名有效在線真人**且符合全部準備條件後，由房主開始；AI 不能代替第二名真人。
+5. 依序跑晨光樂園 → 冰晶雪嶺 → 霓虹夜城，每關顯示當關結果與累積分數，最後進入原版 3D 頒獎台與總結算。
+6. 房主可「再玩三關」回大廳重新準備，保留房號並清空上一輪積分／倒數；也可關房。
 
-## What it is
+iPhone 可保留 Safari／掃碼瀏覽器的系統控制列，遊戲適配實際可視高度，不要求加入主畫面、PWA 或 Fullscreen 成功。建議手機橫向；先點擊遊戲，並確認系統音量及遊戲靜音設定。首頁「現場試玩」通用 QR 與大廳房間 QR 不同；加入同房請掃大廳 QR。
 
-You are Wobble, a chunky weeble with a spring-loaded antenna. Run the Sunrise Scramble: dodge
-rotating sweeper bars, hop a chain of floating islands while sliding platforms sweep through the
-gaps, bounce off a field of bumpers, cross a narrow bridge, and climb the final steps into the
-finish gate. Fastest time wins.
+## 多人主要功能
 
-| | |
+| 功能 | 現行實作 |
 |---|---|
-| ![Hop chain](docs/media/hop-chain.png) | ![Bumper field](docs/media/bumpers.png) |
-| ![Start screen](docs/media/start-screen.png) | ![Lobby](docs/media/lobby.png) |
+| 房間／邀請 | 四位數字字串、前導零、原子保留及碰撞重試；QR 與 `?room=` 邀請，手機數字鍵盤 |
+| 安全開房 | Turnstile＋伺服器 Siteverify；檢查 hostname、action、cData、有效時間，冪等重送、防重放與初始化失敗補償 |
+| 雲端連線 | Cloudflare Workers、SQLite Durable Objects、WebSocket；獨立房間、15Hz 玩家狀態與遠端插值 |
+| 權限／恢復 | v3 認證，房主開始／重賽／關房；玩家準備、約 30 秒重連、恢復原身分及安全房主移交 |
+| 三關積分 | 有效第 1／2／3 名為 3／2／1 分，其餘 0 分；兩名玩家仍為 3／2 分；AI 同規則 |
+| 完賽截止 | 首位真人或 AI 完賽後，**伺服器權威 10 秒**截止；全員提早完成可提早結算 |
+| 提示／音效 | 精簡 HUD＋中央半透明大字倒數；逐秒短音，最後 3 秒強化；沿用音量與靜音 |
+| 未完賽 | 截止瞬間及之後未完成者顯示「未完賽」、0 分，不列有效名次，仍可跑下一關；內部 DNF 狀態不變 |
+| AI 補位 | 大廳選 `0..min(6, 8－真人席位)`，預設 0；真人優先，開局鎖名單；沿用原 NPC／物理，由伺服器統一同步，不占真人 WebSocket 名額 |
+| 最終同分 | 總積分 → 第一名次數 → 第二名次數 → 有效完賽時間總和較少 → 鎖定參賽名單的穩定順序 |
+| 頒獎／重賽 | 前三名帶入既有生存淘汰模式 3D Podium、鏡頭、動畫與特效；AI 可上台，少於三名按實際人數；同房返回大廳、重新準備 |
+| 手機體驗 | iPhone `visualViewport`、旋轉／resize、Canvas／Camera 尺寸、安全區、緊湊 HUD 與多點觸控，保留 Android／桌面操作 |
+| 正式容量 | **5 房並行、每房 8 名角色（含 AI）**，不是每天只能開五房 |
+| 房間生命週期 | 建立起 30 分鐘、最後 5 分鐘提醒；到期禁止新一輪，同一輪有限寬限，絕對最長 40 分鐘 |
+| 回收／成本 | 未開賽大廳 3 分鐘無有效活動回收、安全釋放、閒置及重連處理；每日 7,200 **等效秒**軟體預算、限流與緊急停用 |
 
-## Demo recordings
+真人移動仍用原有用戶端物理；伺服器管理權限、時序、終點核准、AI、積分與結果，不是完整伺服器物理防作弊。免費方案房位／預算有限，用盡會顯示原因，不保證全天滿載或隨時有空位。
 
-Every clip below is a real recorded browser session driven by the scenario harness — no editing,
-no sped-up footage.
+## 操作
 
-| Scenario | Clip |
+| 操作 | 電腦 | 手機 |
+|---|---|---|
+| 移動 | WASD／方向鍵 | 左側浮動搖桿 |
+| 視角 | 鎖定滑鼠後移動；未鎖定可拖曳 | 右側拖曳 |
+| 跳躍 | Space，按住較高 | 「跳」 |
+| 飛撲 | 左／右 Shift，相同冷卻且不重複觸發 | 「撲」 |
+| 回檢查點 | R | 對應觸控按鈕 |
+| 暫停／選單 | Esc | 暫停按鈕 |
+
+多人開啟選單不會暫停伺服器上的其他玩家。
+
+## 開發內容與分工
+
+| 來源／開發者 | 工作與重用關係 |
 |---|---|
-| Solo run, keyboard-driven | [`docs/media/demo-solo.mp4`](docs/media/demo-solo.mp4) |
-| Fall, respawn at a checkpoint, finish, restart | [`docs/media/demo-respawn.mp4`](docs/media/demo-respawn.mp4) |
-| AI racers running the course | [`docs/media/demo-npc.mp4`](docs/media/demo-npc.mp4) |
-| Two players in one room — host view | [`docs/media/demo-multiplayer-host.mp4`](docs/media/demo-multiplayer-host.mp4) |
-| Two players in one room — guest view | [`docs/media/demo-multiplayer-guest.mp4`](docs/media/demo-multiplayer-guest.mp4) |
+| 上游 `code-yeongyu/wobble-rush-3d` | 初始遊戲、物理／NPC、原始房間及 WebSocket 骨架、視覺設計；保留 MIT 和歷史，不把原始連線概念算成新創作 |
+| 隊友 `a0930559236-cell`，main 至 `ca03404` | P0～P6：中文化、三張關卡及障礙、AI 難度、單人三模式、造型、排行榜、原版頒獎台、原始手機觸控／QR 投影及 GitHub Pages |
+| Jerry（本次需求提出者／multiplayer 分支） | 獨立雲端房間、安全公開開房／Turnstile、v3 房主與重連、數字房號／房間 QR、三關積分及伺服器 AI 整合、多人 Podium 接線、iPhone 適配、10 秒提示／音效、成本保護、正式發布及真人驗收 |
+| 重用與整合 | 原關卡、角色／NPC 物理、Three.js 視覺及 Podium 並非重寫；透過多人條件分支接入，保留單人及淘汰回歸 |
 
-## Features
+歸屬依 `ca03404..41c62b7` 的 17 個多人 Commit 及實際程式核對，不以共用檔案最後修改者取代原作者。[CHANGELOG](CHANGELOG.md) 列多人發布里程碑，[開發紀錄](docs/開發紀錄.md) 保留隊友專題歷史。
 
-- **One polished course** — start plaza, two sweeper lanes, a hop chain crossed by sliding
-  platforms, a bumper field, a narrow bridge and a stepped climb into the finish gate.
-- **Arcade movement, not a physics sim** — coyote time, jump buffering, variable jump height,
-  a committed dive, and a knockback stumble you recover from quickly.
-- **Five checkpoints** — fall off and you are back on the course in about a second.
-- **NPC racers** — deterministic, seeded waypoint AI that reads the course, jumps gaps and
-  lunges for the line. Every client in a party simulates an identical pack from the room seed,
-  so the server never simulates a single NPC.
-- **Online multiplayer** — create or join a 4-letter room, everyone readies up, a countdown
-  starts the race, and positions stream over a WebSocket at 15 Hz with interpolation.
-- **Original sound** — every cue is synthesised at runtime with WebAudio oscillators and noise
-  buffers. No sampled assets, nothing to fail to download.
-- **No silent fallbacks** — if the bundle, WebGL or a room fails, you get a readable error
-  screen instead of a blank canvas.
+## 程式架構
 
-## Controls
+- `src/client/`：Three.js、遊戲／UI／觸控、公開開房、v3 認證、重連與遠端插值。
+- `src/shared/`：原物理、NPC 與關卡；`party-match.ts` 管三關計分，`party-protocol.ts` 管 v3。
+- `src/server/`：Hono Worker；Directory DO 管房號／原子容量／預算／控制，Room DO 管各房連線、場次、AI、截止及結算。
+- 正式前端用 **Cloudflare Pages Direct Upload**，Worker 只提供 API／WSS，沒有同站靜態資產 binding。Production／Staging 的 Worker、DO 資料、Origin 與驗證設定分開。
+- 隊友的 [GitHub Pages 原網站](https://a0930559236-cell.github.io/party-rush-3d/) 不是本分支正式多人發布入口，本次沒有覆蓋它。
 
-| Key | Action |
-|---|---|
-| `W` `A` `S` `D` / arrows | Move (camera-relative) |
-| `Space` | Jump — hold for a full-height jump, tap for a short hop |
-| `Shift` | Dive: a committed forward lunge |
-| `R` | Respawn at your last checkpoint |
-| Drag with the mouse | Orbit the camera |
+詳細見 [技術與本機交接](docs/多人連線交接.md)、[部署與環境](docs/正式多人上線準備.md)。公開網站不需要管理密鑰；取得原始碼不代表取得既有 Production 的管理權。
 
-## Architecture
+## 本機開發
 
-```
-src/shared/    pure, framework-free simulation — runs in the browser, in the Durable Object
-               and under bun test with no DOM and no Three.js
-  types.ts        the type contract: branded ids, course data, the WorldSnapshot seam
-  constants.ts    every tunable in one place — the whole game feel is this file
-  course.ts       the authored level
-  player.ts       the fixed-step arcade controller
-  collision.ts    sphere vs oriented box
-  obstacles.ts    sweeper / mover / bumper kinematics as pure functions of time
-  world.ts        assembles a course into a queryable, collidable snapshot
-  npc.ts, rng.ts  seeded deterministic AI
-  protocol.ts     Zod-validated wire messages
-  room.ts         the lobby/race state machine — pure reducer, explicit effects
+使用 Bun 1.4.5、Node.js 與 lockfile；目前驗證環境 Node 24.19.0、專案 Wrangler 4.114.0。不要因 package.json 使用 `latest` 就更新鎖定依賴。
 
-src/client/    Three.js rendering and the game shell (Game, LocalRunner, NpcPack,
-               RemoteRunners, CourseView, RunnerView, Effects, AudioKit, Ui, ...)
+```powershell
+# multiplayer 獲准上傳後，隊友可取得該分支。
+git clone --branch multiplayer --single-branch https://github.com/a0930559236-cell/party-rush-3d.git
+cd party-rush-3d
+bun install --frozen-lockfile
 
-src/server/    Hono worker + RoomDurableObject (WebSocket Hibernation API)
+# 純單人靜態預覽，不連正式後端
+$env:PARTY_SERVER_URL = ""
+bun run build
+bun run preview
 ```
 
-The simulation the tests exercise is the same code the browser runs. `Game` pumps a 60 Hz
-fixed-step accumulator over `stepRunner`, and rendering only ever reads simulation state.
+開 `http://localhost:4173`。完整 `bun test` 及瀏覽器工具另有 Windows 便攜 Bun 路徑前置要求，見 [本機開發與測試](docs/多人連線交接.md#本機開發與測試)。把正式 Worker URL 填到 localhost 不會繞過 Origin，也不會取得管理權。
 
-Multiplayer is client-authoritative for movement and server-authoritative for the lobby: the
-Durable Object owns room phase, readiness and results, and relays positions. NPCs are derived
-from the room seed on every client, so they cost the server nothing.
+既有 `bun run dev`／`bun run deploy` 沿用舊同站假設，**不是目前獨立前後端的一鍵開發／發布流程**；不要直接對既有帳號執行。自行部署需自己的資源、Turnstile 與 Secret，見部署文件。
 
-## Development
+## 驗收與限制
 
-```bash
-bun install
-bun run dev        # build the client, then wrangler dev on http://localhost:8787
-bun test           # the simulation, protocol and room state machine
-bun run typecheck  # tsgo, client and worker configs
-bun run lint       # biome
-bun run build      # bundle the client into dist/
-```
+- 程式 `41c62b7` 最近完整測試：**814 通過、0 失敗**，不是本次文件更新重新跑出的結果。
+- Server／Client 原始碼 typecheck、相關 lint、Build、Production dry-run 通過；完整專案仍有 `tests/p6-demo.test.ts:66` 型別問題及 133 項既有 lint 問題，不宣稱全部通過。
+- 正式版 **8／8 真人功能驗收 PASS**，來源為使用者電腦＋iPhone 回報，含真實 Turnstile、QR、三關、10 秒提示音、未完賽、頒獎及重賽。
+- **不同對外網路連線、Production 30 分鐘到期、40 分鐘硬期限仍待實測**。本機五房／八人和裝置模擬不能替代。
 
-Requires Bun 1.4+.
+見 [正式驗收](docs/Production正式發布驗收.md)、[容量與風險](docs/正式版容量與驗收.md)、[五房測試](docs/五房與大廳規則驗收.md)、[手機](docs/手機視窗適配驗收.md)、[倒數／生命週期](docs/倒數與房間生命週期驗收.md)。
 
-## Testing and QA
+## 授權
 
-Unit tests cover the physics, obstacle kinematics, collision resolution, checkpoint and respawn
-logic, the NPC brain, the wire protocol and the room reducer.
-
-Two harnesses back that up:
-
-```bash
-# Headless course tuning: run the AI pack over the whole course, no browser.
-# If the AI cannot finish with a handful of falls, the course is unfair to humans too.
-bun run scripts/qa/course-harness.ts 42 5
-
-# Recorded browser scenarios, each asserting a binary observable.
-bun run scripts/qa/demo.ts --scenario solo         # keyboard-driven run
-bun run scripts/qa/demo.ts --scenario respawn      # fall, respawn, finish, restart
-bun run scripts/qa/demo.ts --scenario npc          # AI racers on the course
-bun run scripts/qa/demo.ts --scenario multiplayer  # two browsers in one room
-bun run scripts/qa/demo.ts --scenario error        # bundle fails to load
-```
-
-`window.wobble` exposes a small inspection API (`state()`, `autopilot(bool)`) that the scenario
-driver uses. Autopilot hands the local runner to the same NPC brain the AI racers use — it
-drives the real simulation, so it cannot skip collision, checkpoints or the finish trigger.
-
-## Deployment
-
-```bash
-bun run deploy     # builds and pushes to Cloudflare Workers
-```
-
-Static assets ship through the Workers assets binding; the room lives in a SQLite-backed Durable
-Object; the public hostname is attached as a Cloudflare Custom Domain in `wrangler.jsonc`.
-
-## Credits
-
-Built with [oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) (native version),
-driven by **Opus 5** with **Kimi K3** subagents.
-
-## License
-
-MIT
+[MIT](LICENSE)。Three.js、[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 使用 MIT；內建 Baloo 2／jf open 粉圓子集採 SIL OFL，見 [字型](scripts/fonts/README.md)。[DESIGN.md](DESIGN.md) 保留上游視覺契約及整合註記，不使用 Fall Guys 角色、資產或商標。
