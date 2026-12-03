@@ -102,10 +102,13 @@ export class TouchControls {
     event.preventDefault()
     this.handlers.onTap()
     this.layer.setPointerCapture(event.pointerId)
-    const left = event.clientX < globalThis.innerWidth / 2
+    const bounds = this.layer.getBoundingClientRect()
+    const localX = event.clientX - bounds.left
+    const localY = event.clientY - bounds.top
+    const left = localX < bounds.width / 2
     if (left && this.stick === null) {
       this.stick = { id: event.pointerId, x: event.clientX, y: event.clientY }
-      this.base.style.transform = `translate(${event.clientX}px, ${event.clientY}px)`
+      this.base.style.transform = `translate(${localX}px, ${localY}px)`
       this.knob.style.transform = "translate(0px, 0px)"
       this.base.hidden = false
     } else if (!left && this.look === null) {

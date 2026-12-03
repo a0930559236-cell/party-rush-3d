@@ -293,10 +293,15 @@
 /* Short landscape screens (phones, small laptop windows). */
 @media (max-height: 560px) {
   .screen {
-    padding: 12px;
+    padding: max(12px, var(--safe-top)) max(12px, var(--safe-right)) max(12px, var(--safe-bottom))
+      max(12px, var(--safe-left));
   }
   .panel {
-    max-height: calc(100dvh - 24px);
+    max-height: calc(
+      var(--game-height, 100dvh) -
+      max(12px, var(--safe-top)) -
+      max(12px, var(--safe-bottom))
+    );
     padding: 16px 20px 14px;
   }
   .panel__title {

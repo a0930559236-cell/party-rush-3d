@@ -209,7 +209,11 @@ export function createSceneKit(
 
   let pixelRatioCap = 2
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio, pixelRatioCap))
-  renderer.setSize(globalThis.innerWidth, globalThis.innerHeight, false)
+  renderer.setSize(
+    canvas.clientWidth || globalThis.innerWidth,
+    canvas.clientHeight || globalThis.innerHeight,
+    false,
+  )
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 0.86
@@ -264,7 +268,8 @@ export function createSceneKit(
 
   const camera = new THREE.PerspectiveCamera(
     CAMERA.fov,
-    globalThis.innerWidth / globalThis.innerHeight,
+    (canvas.clientWidth || globalThis.innerWidth) /
+      Math.max(1, canvas.clientHeight || globalThis.innerHeight),
     CAMERA.near,
     CAMERA.far,
   )
@@ -342,8 +347,8 @@ export function createSceneKit(
       this.resize()
     },
     resize() {
-      const width = globalThis.innerWidth
-      const height = globalThis.innerHeight
+      const width = Math.max(1, canvas.clientWidth || globalThis.innerWidth)
+      const height = Math.max(1, canvas.clientHeight || globalThis.innerHeight)
       camera.aspect = width / height
       // A portrait phone keeps the side view a square screen would have,
       // widening the vertical angle instead of cropping the course.

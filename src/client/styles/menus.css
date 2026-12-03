@@ -25,7 +25,11 @@
 }
 
 .panel {
-  max-height: calc(100dvh - 32px);
+  max-height: calc(
+    var(--game-height, 100dvh) -
+    max(24px, var(--safe-top)) -
+    max(24px, var(--safe-bottom))
+  );
   overflow-y: auto;
 }
 
@@ -244,16 +248,28 @@
 }
 [data-party="true"] .screen--lobby {
   padding-top: calc(var(--party-bar-bottom, 112px) + 12px);
-  padding-bottom: 16px;
+  padding-bottom: max(16px, calc(var(--safe-bottom) + 8px));
 }
 [data-party="true"] .screen--lobby > .panel {
-  max-height: calc(100dvh - var(--party-bar-bottom, 112px) - 28px);
+  max-height: calc(
+    var(--game-height, 100dvh) -
+    var(--party-bar-bottom, 112px) -
+    12px -
+    max(16px, calc(var(--safe-bottom) + 8px))
+  );
+  margin-top: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+#app {
+  --party-bar-top: max(8px, calc(var(--safe-top) + 4px));
+  --party-bar-bottom: calc(var(--party-bar-top) + var(--party-bar-height, 84px) + 12px);
+}
 .party-bar {
-  position: fixed;
-  inset: 8px 12px auto;
+  position: absolute;
+  top: var(--party-bar-top);
+  left: max(12px, calc(var(--safe-left) + 8px));
+  right: max(12px, calc(var(--safe-right) + 8px));
   z-index: 90;
   display: flex;
   align-items: center;
@@ -276,6 +292,13 @@
   gap: 4px;
   overflow-wrap: anywhere;
 }
+.party-bar__notice {
+  display: grid;
+  gap: 4px;
+}
+.party-round__compact {
+  display: none;
+}
 .party-bar__actions {
   display: flex;
   flex-shrink: 0;
@@ -291,10 +314,14 @@
 [data-party="true"] .touch__small--pause {
   top: calc(var(--party-bar-bottom, 104px) + 76px);
 }
-[data-party="true"] .screen--lobby .panel,
 [data-party="true"] .screen--finish .panel {
   margin-top: calc(var(--party-bar-bottom, 104px) - 24px);
-  max-height: calc(100dvh - var(--party-bar-bottom, 104px) - 24px);
+  max-height: calc(
+    var(--game-height, 100dvh) -
+    var(--party-bar-bottom, 104px) -
+    24px -
+    var(--safe-bottom)
+  );
   overflow-y: auto;
 }
 [data-party="true"] .panel--finish {
@@ -317,8 +344,12 @@
   margin: 0 0 6px;
 }
 @media (max-width: 520px) {
+  #app {
+    --party-bar-top: max(6px, calc(var(--safe-top) + 4px));
+  }
   .party-bar {
-    inset: 6px 8px auto;
+    left: max(8px, calc(var(--safe-left) + 8px));
+    right: max(8px, calc(var(--safe-right) + 8px));
     font-size: 12px;
     padding: 6px 8px;
     gap: 6px;
@@ -329,5 +360,88 @@
   }
   [data-party="true"] .hud {
     top: var(--party-bar-bottom, 112px);
+  }
+}
+
+/* Compact game chrome, independent of whether iOS can enter native fullscreen. */
+@media (pointer: coarse) and (max-width: 1100px) {
+  .party-bar {
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .party-bar__text {
+    gap: 2px;
+    flex: 1;
+  }
+  #party-round-detail {
+    display: none;
+  }
+  .party-round__compact {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  .party-round__compact > span {
+    white-space: nowrap;
+  }
+  .party-bar__notice {
+    min-height: 18px;
+    line-height: 18px;
+  }
+  .party-bar__notice > * {
+    grid-area: 1 / 1;
+    margin: 0;
+  }
+  [data-party-online="true"][data-party-deadline="true"] #party-connection,
+  [data-view="hud"][data-party-steady="true"] #party-connection {
+    visibility: hidden;
+  }
+  [data-party-online="false"] #party-finish-window {
+    visibility: hidden;
+  }
+  .party-bar__actions .btn {
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  [data-party="true"] .hud {
+    top: calc(var(--party-bar-bottom, 76px) - 6px);
+    gap: 6px;
+  }
+  [data-party="true"] .hud__timer {
+    font-size: 22px;
+    padding: 2px 10px;
+    border-radius: 12px;
+  }
+  [data-party="true"] .hud__place {
+    font-size: 14px;
+    padding: 3px 8px;
+  }
+  [data-party="true"] .hud__pips {
+    margin-left: 64px;
+    gap: 2px;
+  }
+  [data-party="true"] .pip {
+    width: 8px;
+    height: 8px;
+  }
+  [data-party="true"] .touch__small--pause {
+    top: calc(var(--party-bar-bottom, 76px) - 6px);
+    min-height: 44px;
+  }
+  [data-party="true"] .toast {
+    bottom: max(26%, calc(var(--safe-bottom) + 108px));
+    max-width: min(65%, 440px);
+    font-size: 13px;
+    padding: 6px 10px;
+  }
+  .party-settings select {
+    font: inherit;
+    font-size: 16px;
+    min-height: 36px;
   }
 }

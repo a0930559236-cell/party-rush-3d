@@ -89,6 +89,7 @@ import { SurvivalRun } from "./survival-run"
 import { TouchControls } from "./touch-controls"
 import type { FinishView, RecordsView, ResultRow, RoundView } from "./ui"
 import { formatTime, Ui } from "./ui"
+import { bindViewport } from "./viewport"
 import { ScreenWakeLock } from "./wake-lock"
 
 /** The benchmark measures the full field the plan targets: you plus 7. */
@@ -145,6 +146,7 @@ const randomSeed = (): number => Math.floor(Math.random() * 1_000_000)
 
 export class Game {
   private readonly ui: Ui
+  private readonly unbindViewport: () => void
   private readonly kit: SceneKit
   private readonly camera: CameraRig
   private readonly effects = new Effects()
@@ -363,7 +365,7 @@ export class Game {
     this.checkRenderer()
     void this.warmUp()
 
-    globalThis.addEventListener("resize", () => this.kit.resize())
+    this.unbindViewport = bindViewport(root, () => this.kit.resize())
     globalThis.addEventListener("keydown", this.onKeyDown)
     this.input.attach(this.ui.canvas)
     this.ui.canvas.addEventListener("pointerdown", () => {
@@ -1094,7 +1096,7 @@ export class Game {
       return
     }
     if (this.ui.currentScreen === "share") {
-      this.ui.show("start")
+      this.ui.closeShare()
       return
     }
     if (this.tournamentEscape()) return
@@ -1487,6 +1489,7 @@ export class Game {
   }
 
   dispose(): void {
+    this.unbindViewport()
     this.clearRoundTimer()
     this.loop.stop()
     globalThis.removeEventListener("keydown", this.onKeyDown)

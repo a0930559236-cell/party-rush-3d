@@ -199,8 +199,8 @@ export class Ui {
         return
       }
       root.style.setProperty(
-        "--party-bar-bottom",
-        `${Math.ceil(bar.getBoundingClientRect().bottom) + 12}px`,
+        "--party-bar-height",
+        `${Math.ceil(bar.getBoundingClientRect().height)}px`,
       )
     })
     observer.observe(bar)
@@ -365,7 +365,10 @@ export class Ui {
       this.showShare(),
     )
     query<HTMLButtonElement>(this.root, "#share-back").addEventListener("click", () =>
-      this.show("start"),
+      this.closeShare(),
+    )
+    query<HTMLButtonElement>(this.root, "#party-invite").addEventListener("click", () =>
+      this.showShare(),
     )
     const clear = query<HTMLButtonElement>(this.root, "#clear-records")
     clear.addEventListener("click", () => {
@@ -595,12 +598,17 @@ export class Ui {
   /** The projection page: the QR code is drawn the first time it opens. */
   showShare(): void {
     const holder = query<HTMLElement>(this.root, "#share-code")
-    if (holder.childElementCount === 0) {
-      const url = shareUrl(globalThis.location)
-      holder.append(qrSvg(url))
+    const url = shareUrl(globalThis.location, this.partyMode ? this.roomSnapshot?.code : undefined)
+    if (holder.dataset.url !== url) {
+      holder.replaceChildren(qrSvg(url))
+      holder.dataset.url = url
       query<HTMLElement>(this.root, "#share-url").textContent = displayUrl(url)
     }
     this.show("share")
+  }
+
+  closeShare(): void {
+    this.show(this.partyMode ? "lobby" : "start")
   }
 
   /** "Click to steer with the mouse", while racing without the pointer lock. */
@@ -644,6 +652,7 @@ export class Ui {
   /** null hides every screen (the podium ceremony plays on a bare canvas). */
   show(screen: Screen | null): void {
     this.screen = screen
+    this.root.dataset.view = screen ?? "none"
     for (const name of SCREENS) {
       const section = query<HTMLElement>(this.root, `[data-screen="${name}"]`)
       section.hidden = name !== screen
@@ -763,6 +772,8 @@ export class Ui {
   }
   setPartyStatus(text: string, connected: boolean): void {
     this.partyOnline = connected
+    this.root.dataset.partySteady = String(connected && text === "已連線")
+    this.root.dataset.partyOnline = String(connected)
     query<HTMLElement>(this.root, "#party-bar").hidden = text === ""
     query<HTMLElement>(this.root, "#party-connection").textContent = text
     query<HTMLElement>(this.root, "#party-cancel").hidden =
@@ -813,6 +824,7 @@ export class Ui {
     query<HTMLButtonElement>(this.root, "#restart-btn").disabled =
       this.partyMode && (!host || !this.partyOnline)
     const close = query<HTMLButtonElement>(this.root, "#party-close")
+    query<HTMLButtonElement>(this.root, "#party-invite").hidden = !this.partyMode
     close.hidden = !this.partyMode || !host
     close.disabled = !this.partyOnline
   }
@@ -870,7 +882,14 @@ export class Ui {
         : (this.roomSnapshot?.players.filter((p) => p.bot).length ?? 0)
     const ownPoints = rows.find((r) => r.id === this.authority?.you)?.points ?? 0
     this.partyLabel = `房號 ${this.roomSnapshot?.code ?? ""} · 第 ${match.roundIndex + 1}/3 關 · 真人 ${humans} / AI ${bots} · 積分 ${ownPoints}`
-    label.textContent = this.partyLabel
+    query<HTMLElement>(this.root, "#party-round-detail").textContent = this.partyLabel
+    query<HTMLElement>(this.root, "#party-code-short").textContent =
+      `房 ${this.roomSnapshot?.code ?? ""}`
+    query<HTMLElement>(this.root, "#party-course-short").textContent =
+      `${match.roundIndex + 1}/3 關`
+    query<HTMLElement>(this.root, "#party-players-short").textContent =
+      `真人 ${humans} / AI ${bots}`
+    query<HTMLElement>(this.root, "#party-points-short").textContent = `積分 ${ownPoints}`
     board.textContent =
       rows.length === 0
         ? `三關積分賽，不淘汰。AI ${match.settings.aiCount ?? (match.settings.fillBots ? Math.max(0, match.settings.targetPlayers - humans) : 0)} 個，至少需要 2 名真人。`
@@ -882,6 +901,7 @@ export class Ui {
     const label = query<HTMLElement>(this.root, "#party-finish-window")
     const deadline = match?.finishDeadlineMs
     label.hidden = deadline == null || match === undefined || match.rounds.length > match.roundIndex
+    this.root.dataset.partyDeadline = String(!label.hidden)
     if (label.hidden || deadline == null) return
     const remaining = Math.max(0, Math.ceil((deadline - serverNowMs) / 1000))
     const text = remaining > 0 ? `第一名已完賽！剩餘 ${remaining} 秒` : "時間到，等待伺服器結算…"
@@ -891,9 +911,12 @@ export class Ui {
   setPartyRoomTime(expiresAtMs: number | undefined, serverNowMs: number): void {
     if (expiresAtMs === undefined || !this.partyMode) return
     const minutes = Math.max(0, Math.ceil((expiresAtMs - serverNowMs) / 60000))
-    const label = query<HTMLElement>(this.root, "#party-round")
+    const label = query<HTMLElement>(this.root, "#party-round-detail")
     const text = `${this.partyLabel} · 房間剩餘 ${minutes} 分${minutes <= 3 ? "，即將關閉" : ""}`
     if (label.textContent !== text) label.textContent = text
+    const short = query<HTMLElement>(this.root, "#party-time-short")
+    short.textContent = `剩 ${minutes} 分`
+    short.title = `房間剩餘 ${minutes} 分${minutes <= 3 ? "，即將關閉" : ""}`
   }
 
   showRound(view: RoundView): void {

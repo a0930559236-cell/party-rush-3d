@@ -235,6 +235,7 @@ export const TEMPLATE = /* html */ `
       <button id="ready-btn" class="btn btn--primary" type="button">我準備好了</button>
       <button id="party-start" class="btn btn--primary" type="button" hidden disabled>開始比賽</button>
       <button id="leave-btn" class="btn btn--ghost" type="button">離開</button>
+      <button id="party-invite" class="btn btn--ghost" type="button" hidden>QR code</button>
     </div>
   </div>
 </section>
@@ -310,12 +311,13 @@ export const TEMPLATE = /* html */ `
 </section>
 
 <div class="fps" id="fps" hidden></div>
-<div id="party-verification" hidden style="position:fixed;left:50%;top:25%;transform:translateX(-50%);z-index:100"></div>
+<div id="party-verification" hidden style="position:absolute;left:50%;top:25%;transform:translateX(-50%);z-index:100"></div>
 <div id="party-bar" class="party-bar" hidden>
-  <div class="party-bar__text"><strong id="party-round" hidden></strong>
+  <div class="party-bar__text"><strong id="party-round" hidden><span id="party-round-detail"></span><span class="party-round__compact"><span id="party-code-short"></span><span id="party-course-short"></span><span id="party-players-short"></span><span id="party-points-short"></span><span id="party-time-short"></span></span></strong>
+  <div class="party-bar__notice">
   <span id="party-connection" role="status" aria-live="polite"></span>
   <strong id="party-finish-window" hidden></strong>
-  </div><div class="party-bar__actions">
+  </div></div><div class="party-bar__actions">
   <button id="party-cancel" class="btn btn--ghost btn--small" type="button" hidden>停止</button>
   <button id="party-close" class="btn btn--ghost btn--small" type="button" hidden>關閉房間</button>
   </div>

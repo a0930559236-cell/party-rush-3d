@@ -27,10 +27,13 @@ const isLocalHost = (hostname: string): boolean =>
  */
 export function shareUrl(
   location: Pick<Location, "protocol" | "hostname" | "origin" | "pathname">,
+  roomCode?: string,
 ): string {
   const served = location.protocol === "https:" || location.protocol === "http:"
-  if (!served || isLocalHost(location.hostname)) return PUBLIC_URL
-  return `${location.origin}${location.pathname}`
+  const room = roomCode !== undefined && /^[0-9]{4}$/.test(roomCode)
+  if (!served || (isLocalHost(location.hostname) && !room)) return PUBLIC_URL
+  const base = `${location.origin}${location.pathname}`
+  return room ? `${base}?room=${roomCode}` : base
 }
 
 /** The address without the scheme, for printing under the code. */

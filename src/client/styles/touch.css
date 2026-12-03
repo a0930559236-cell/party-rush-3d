@@ -137,16 +137,16 @@ button,
 }
 
 .touch__btn--jump {
-  right: max(22px, env(safe-area-inset-right));
-  bottom: 26px;
+  right: max(22px, calc(var(--safe-right) + 12px));
+  bottom: max(26px, calc(var(--safe-bottom) + 12px));
   width: 92px;
   height: 92px;
   background: var(--sun);
 }
 
 .touch__btn--dive {
-  right: calc(max(22px, env(safe-area-inset-right)) + 104px);
-  bottom: 18px;
+  right: calc(max(22px, calc(var(--safe-right) + 12px)) + 104px);
+  bottom: max(18px, calc(var(--safe-bottom) + 8px));
   width: 72px;
   height: 72px;
   font-size: 22px;
@@ -168,13 +168,13 @@ button,
 }
 
 .touch__small--pause {
-  left: max(12px, env(safe-area-inset-left));
-  top: 76px;
+  left: max(12px, calc(var(--safe-left) + 8px));
+  top: max(76px, calc(var(--safe-top) + 66px));
 }
 
 .touch__small--respawn {
-  right: max(22px, env(safe-area-inset-right));
-  bottom: 136px;
+  right: max(22px, calc(var(--safe-right) + 12px));
+  bottom: max(136px, calc(var(--safe-bottom) + 126px));
 }
 
 .touch__rotate {
@@ -200,14 +200,14 @@ button,
     display: block;
   }
   .touch__btn--jump {
-    bottom: 40px;
+    bottom: max(40px, calc(var(--safe-bottom) + 12px));
   }
   .touch__btn--dive {
-    right: max(22px, env(safe-area-inset-right));
-    bottom: 146px;
+    right: max(22px, calc(var(--safe-right) + 12px));
+    bottom: max(146px, calc(var(--safe-bottom) + 118px));
   }
   .touch__small--respawn {
-    bottom: 236px;
+    bottom: max(236px, calc(var(--safe-bottom) + 208px));
   }
 }
 
@@ -216,19 +216,19 @@ button,
   .touch__btn--jump {
     width: 80px;
     height: 80px;
-    bottom: 18px;
+    bottom: max(18px, calc(var(--safe-bottom) + 10px));
   }
   .touch__btn--dive {
     width: 64px;
     height: 64px;
-    right: calc(max(22px, env(safe-area-inset-right)) + 92px);
-    bottom: 12px;
+    right: calc(max(22px, calc(var(--safe-right) + 12px)) + 92px);
+    bottom: max(12px, calc(var(--safe-bottom) + 6px));
   }
   .touch__small--respawn {
-    bottom: 112px;
+    bottom: max(112px, calc(var(--safe-bottom) + 104px));
   }
   .touch__small--pause {
-    top: 66px;
+    top: max(66px, calc(var(--safe-top) + 56px));
   }
 }
 
@@ -257,7 +257,7 @@ button,
 
 .share__code {
   flex: 0 0 auto;
-  width: min(86vh, 52vw);
+  width: min(calc(var(--game-height, 100vh) * 0.76), 52vw);
   aspect-ratio: 1;
   padding: 1.2vmin;
   background: #ffffff;
@@ -277,6 +277,28 @@ button,
   gap: 2.4vmin;
   max-width: 44vw;
   color: var(--ink);
+}
+
+[data-party="true"] .screen--share {
+  grid-template-rows: minmax(0, 1fr);
+  padding: calc(var(--party-bar-bottom, 76px) + 8px) max(12px, var(--safe-right))
+    max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
+}
+[data-party="true"] .share {
+  min-height: 0;
+}
+[data-party="true"] .share__code {
+  width: min(
+    50vw,
+    calc(
+      (var(--game-height, 100dvh) - var(--party-bar-bottom, 76px) - var(--safe-bottom) - 24px) *
+      0.8
+    )
+  );
+}
+[data-party="true"] .share__info {
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .share__title {
@@ -316,7 +338,7 @@ button,
     flex-direction: column;
   }
   .share__code {
-    width: min(80vw, 55vh);
+    width: min(80vw, calc(var(--game-height, 100vh) * 0.55));
   }
   .share__info {
     max-width: 92vw;

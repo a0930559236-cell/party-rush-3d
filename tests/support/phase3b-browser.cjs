@@ -314,7 +314,21 @@ async function main() {
     for (let i = 1; i < count; i++) {
       const client = await pageFor(i, count === 2 && i === 1)
       clients.push(client)
-      await client.page.locator("#room-input").fill(code)
+      if (i === 1) {
+        await host.locator("#party-invite").click()
+        const invitation = await host.locator("#share-code").getAttribute("data-url")
+        const url = new URL(invitation)
+        assert.equal(url.origin, origin)
+        assert.deepEqual([...url.searchParams.keys()], ["room"])
+        assert.equal(url.searchParams.get("room"), code)
+        await host.locator("#share-back").click()
+        await client.page.goto(invitation)
+        await client.page.waitForFunction(() => !!window.wobble)
+        assert.equal(await client.page.locator("#room-input").inputValue(), code)
+        await client.page.locator("#name-input").fill(`Runner${i}`)
+      } else {
+        await client.page.locator("#room-input").fill(code)
+      }
       await client.page.locator("#join-room").click()
       await client.page.waitForFunction(
         () => document.getElementById("party-connection").textContent === "已連線",
