@@ -27,7 +27,7 @@
 
 .results__row {
   display: grid;
-  grid-template-columns: 34px 1fr auto;
+  grid-template-columns: minmax(34px, max-content) 1fr auto;
   gap: 10px;
   align-items: center;
   padding: 8px 12px;

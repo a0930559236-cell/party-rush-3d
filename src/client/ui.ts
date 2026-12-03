@@ -959,7 +959,7 @@ export class Ui {
         row.tag === undefined
           ? ""
           : `<span class="tag tag--${row.tag.tone}">${escapeHtml(row.tag.text)}</span>`
-      item.innerHTML = `<span class="results__place">${row.place === 0 ? "DNF" : row.place}</span><span class="results__name">${escapeHtml(row.name)}${tag}</span><span class="results__time">${escapeHtml(row.detail)}</span>`
+      item.innerHTML = `<span class="results__place">${row.place === 0 ? "未完賽" : row.place}</span><span class="results__name">${escapeHtml(row.name)}${tag}</span><span class="results__time">${escapeHtml(row.detail)}</span>`
       list.append(item)
     }
   }

@@ -1288,8 +1288,8 @@ export class Game {
         title: final ? "三關總結算" : `第 ${(match?.roundIndex ?? 0) + 1} 關結算`,
         timeMs: own?.timeMs ?? 0,
         note: final
-          ? "同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。DNF 不得分。"
-          : "第一名完賽後限 10 秒；時間到 DNF 不得分。所有玩家繼續下一關。",
+          ? "同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。未完賽不得分。"
+          : "第一名完賽後限 10 秒；時間到未完賽不得分。所有玩家繼續下一關。",
         medal: null,
         listTitle: final ? "最終積分排名" : "本關排名與累積積分",
         rows: final
@@ -1302,7 +1302,7 @@ export class Game {
           : results.map((r) => ({
               place: r.place,
               name: r.name,
-              detail: `${r.timeMs === null ? "DNF" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
+              detail: `${r.timeMs === null ? "未完賽" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
               self: r.id === this.selfId,
             })),
       }
@@ -1334,7 +1334,7 @@ export class Game {
             rows: results.map((r) => ({
               place: r.place,
               name: r.name,
-              detail: `${r.timeMs === null ? "DNF" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
+              detail: `${r.timeMs === null ? "未完賽" : formatTime(r.timeMs)} · +${pointsFor(r.place, r.timeMs)} 分 · 總計 ${standings.find((s) => s.id === r.id)?.points ?? 0} 分`,
               self: r.id === this.selfId,
             })),
           })

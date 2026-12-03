@@ -29,8 +29,8 @@ let match={...newPartyMatch({fillBots:true,targetPlayers:4}),entrants:players};
 for(let roundIndex=0;roundIndex<3;roundIndex++) match=scorePartyRound({...match,roundIndex},players.map((p,i)=>({id:p.id,name:p.name,timeMs:p.finishedMs,place:i+1})));
 const snapshot={code:'0482',phase:'finished',seed:1,players,phaseEndsAtMs:null};
 const authority={you:'0',maxPlayers:8,members:players.filter(p=>!p.bot).map(p=>({id:p.id,connected:true})),context:{version:3,hostId:'0',match}};
-const finish=()=>{ui.setPartyMode(true);ui.setRoom(snapshot,'甲');ui.setPartyAuthority(authority);ui.setPartyStatus('比賽結束。',true);ui.showFinish({title:'三關總結算',timeMs:50000,note:'同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。DNF 不得分。',medal:null,listTitle:'最終積分排名',rows:matchStandings(match).map(r=>({place:r.place,name:r.name,detail:r.points+' 分'}))});ui.showPartyMatch(match);};
-window.fixture={finish, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},100000)},expire(){ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},110000)},solo(){ui.setPartyMode(false);ui.showFinish({title:'抵達終點！',timeMs:50000,note:'',medal:null,listTitle:null,rows:[]})}};finish();
+const finish=()=>{ui.setPartyMode(true);ui.setRoom(snapshot,'甲');ui.setPartyAuthority(authority);ui.setPartyStatus('比賽結束。',true);ui.showFinish({title:'三關總結算',timeMs:50000,note:'同分依序比較冠軍次數、亞軍次數、有效完賽總時間，再依加入順序。未完賽不得分。',medal:null,listTitle:'最終積分排名',rows:matchStandings(match).map(r=>({place:r.place,name:r.name,detail:r.points+' 分'}))});ui.showPartyMatch(match);};
+window.fixture={finish,unfinished(){ui.showFinish({title:'本關結算',timeMs:0,note:'未完賽不得分。所有玩家繼續下一關。',medal:null,listTitle:'本關排名與累積積分',rows:[{place:0,name:'Guest',detail:'未完賽 · +0 分 · 總計 0 分'}]})}, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000);ui.setPartyStatus('已完成，等待其他玩家…',true);ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},100000)},expire(){ui.setPartyFinishCountdown({...match,rounds:match.rounds.slice(0,2),finishDeadlineMs:110000},110000)},solo(){ui.setPartyMode(false);ui.showFinish({title:'抵達終點！',timeMs:50000,note:'',medal:null,listTitle:null,rows:[]})}};finish();
 `,
   )
   const outfile = path.join(work, "fixture.bundle.js")
@@ -92,6 +92,14 @@ window.fixture={finish, race(){ui.show('hud');ui.setPartyRoomTime(3700000,100000
     const button = await page.locator("#restart-btn").boundingBox()
     assert(button && button.y >= 0 && button.y + button.height <= height, "Restart unreachable")
     await page.screenshot({ path: path.join(work, `final-${width}x${height}.png`) })
+    assert(!(await page.locator('[data-screen="finish"]').innerText()).includes("DNF"))
+    await page.evaluate(() => window.fixture.unfinished())
+    assert.equal(await page.locator("#results .results__place").innerText(), "未完賽")
+    assert((await page.locator("#results").innerText()).includes("+0 分"))
+    assert(!(await page.locator('[data-screen="finish"]').innerText()).includes("DNF"))
+    const placeBox = await page.locator("#results .results__place").boundingBox()
+    const nameBox = await page.locator("#results .results__name").boundingBox()
+    assert(placeBox.x + placeBox.width <= nameBox.x, "Translated status covers player name")
     await page.evaluate(() => window.fixture.race())
     assert.match(await page.locator("#party-finish-window").innerText(), /10 秒/)
     const bar = await page.locator("#party-bar").boundingBox(),
